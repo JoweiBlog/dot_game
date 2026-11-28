@@ -61,6 +61,24 @@ export const weapons = {
       impactSize: 26,
     },
   },
+  coffeeMachine: {
+    name: '咖啡机',
+    w: 1,
+    h: 1,
+    coffee: { angle: 145, windup: 0.3, cycle: 3.5, duration: 2.5, interval: 0.5 },
+    levels: [
+      { cost: 50, damage: 2, range: 2.8, radius: 2.8, slow: 0.30, art: 'weapons/coffee-machine/v1' },
+      { cost: 55, damage: 2, range: 3.3, radius: 3.3, slow: 0.42, art: 'weapons/coffee-machine/v2' },
+      { cost: 80, damage: 3, range: 3.8, radius: 3.8, slow: 0.55, art: 'weapons/coffee-machine/v3' },
+    ],
+    hitFeedback: {
+      reactionFrames: ['hit-01'],
+      reactionDuration: 0.18,
+      impactArt: null,
+      impactDuration: 0.18,
+      impactSize: 26,
+    },
+  },
 };
 export const enemyTypes = {
   'blame-shifter': {
@@ -116,6 +134,7 @@ export function newBattle() {
     towers: [],
     effects: [],
     projectiles: [],
+    coffeeStains: [],
     priorityTarget: null,
     phase: 'ready',
     clock: 0,
@@ -217,10 +236,10 @@ export function startWave(b) {
   return true;
 }
 
-function advance(enemy, dt) {
+function advance(enemy, dt, slow) {
   const path = paths[enemy.route],
     segments = lengths[enemy.route];
-  enemy.distance += enemy.stats.speed * dt;
+  enemy.distance += enemy.stats.speed * (1 - slow) * dt;
   let remaining = enemy.distance;
   for (let i = 0; i < segments.length; i++) {
     const length = segments[i];
@@ -474,6 +493,83 @@ function tickBeam(b, tower, tier, dt, reactions) {
   }
 }
 
+function insideCoffeeStain(stain, x, y) {
+  const dx = x - stain.x, dy = y - stain.y;
+  const distance = Math.hypot(dx, dy);
+  return distance <= stain.radius + 1e-8 &&
+    dx * stain.dx + dy * stain.dy >= distance * stain.halfAngleCos - 1e-8;
+}
+
+export function coffeeSlow(stains, enemy, clock) {
+  let slow = 0;
+  for (const stain of stains) {
+    if (clock + 1e-8 < stain.expiresAt && insideCoffeeStain(stain, enemy.x, enemy.y))
+      slow = Math.max(slow, stain.slow);
+  }
+  return slow;
+}
+
+function obstacleInCoffeeStain(stain, obstacle) {
+  for (let y = obstacle.y; y < obstacle.y + obstacle.h; y++) {
+    for (let x = obstacle.x; x < obstacle.x + obstacle.w; x++) {
+      if (insideCoffeeStain(stain, x, y)) return true;
+    }
+  }
+  return false;
+}
+
+function tickCoffeeStains(b, reactions) {
+  for (const stain of b.coffeeStains) {
+    while (stain.nextHitAt <= b.clock + 1e-8 && stain.nextHitAt < stain.expiresAt - 1e-8) {
+      for (const enemy of b.enemies) {
+        if (isAlive(enemy) && insideCoffeeStain(stain, enemy.x, enemy.y))
+          hitEnemy(b, enemy, stain, enemy.x, enemy.y, reactions);
+      }
+      for (const obstacle of b.obstacles) {
+        if (obstacleInCoffeeStain(stain, obstacle)) {
+          const { x, y } = targetCenter(obstacle);
+          hitEnemy(b, obstacle, stain, x, y, reactions);
+        }
+      }
+      stain.nextHitAt += stain.interval;
+    }
+  }
+  b.coffeeStains = b.coffeeStains.filter(stain => b.clock + 1e-8 < stain.expiresAt);
+}
+
+function tickCoffeeMachine(b, tower, tier, dt) {
+  const { weapon } = tower;
+  const { angle, windup, cycle, duration, interval } = weapon.coffee;
+  const x = tower.x + (tower.w - 1) / 2, y = tower.y + (tower.h - 1) / 2;
+  tower.cooldown = Math.max(0, tower.cooldown - dt);
+  if (tower.target && !inRange(tower.target, x, y, tier.range)) {
+    tower.target = null;
+    tower.fire = 0;
+  }
+  if (!tower.target) {
+    if (tower.cooldown > windup + 1e-8) return;
+    tower.target = findTarget(b, x, y, tier.range);
+    if (tower.target) {
+      aimAt(tower, tower.target, x, y);
+      tower.fire = windup;
+    }
+    return;
+  }
+  aimAt(tower, tower.target, x, y);
+  tower.fire = Math.max(0, tower.fire - dt);
+  if (tower.fire > 1e-8 || tower.cooldown > 1e-8) return;
+  tower.fire = 0;
+  tower.target = null;
+  tower.cooldown = cycle;
+  b.coffeeStains.push({
+    x, y, dx: tower.aimX, dy: tower.aimY,
+    angle, halfAngleCos: Math.cos(angle * Math.PI / 360),
+    radius: tier.radius, slow: tier.slow, damage: tier.damage,
+    weapon, hitFeedback: weapon.hitFeedback, interval,
+    createdAt: b.clock, expiresAt: b.clock + duration, nextHitAt: b.clock + interval,
+  });
+}
+
 export function tick(b, dt) {
   b.effects = b.effects.filter((effect) => (effect.left -= dt) > 0);
   if (!active(b)) return;
@@ -508,14 +604,19 @@ export function tick(b, dt) {
     e.hit = Math.max(0, e.hit - dt);
     e.previousX = e.x;
     e.previousY = e.y;
-    advance(e, dt);
+    advance(e, dt, coffeeSlow(b.coffeeStains, e, b.clock - dt));
   }
   const reactions = new Map();
   advanceProjectiles(b, dt, reactions);
+  tickCoffeeStains(b, reactions);
   for (const t of b.towers) {
     const tier = t.weapon.levels[t.level];
     if (t.weapon.beam) {
       tickBeam(b, t, tier, dt, reactions);
+      continue;
+    }
+    if (t.weapon.coffee) {
+      tickCoffeeMachine(b, t, tier, dt);
       continue;
     }
     const { damage, range } = tier;
@@ -573,11 +674,13 @@ export function tick(b, dt) {
   if (!b.lives) {
     b.phase = 'lost';
     b.projectiles.length = 0;
+    b.coffeeStains.length = 0;
   }
   else if (b.nextWaveAt === null && b.waveSpawned === wave.count && !b.enemies.length) {
     if (b.wave + 1 === waves.length) {
       b.phase = 'clockout';
       b.projectiles.length = 0;
+      b.coffeeStains.length = 0;
     }
     else b.nextWaveAt = b.clock + rules.waveBreak;
   }

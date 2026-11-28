@@ -4,6 +4,7 @@
 
 - [当前首关与双端执行计划](docs/plans/h5-mvp.md)
 - [武器索敌与障碍物](docs/plans/targeting-and-obstacles.md)
+- [咖啡机武器设计](docs/plans/coffee-machine.md)
 - [素材来源和同步](assets/office-kit/README.md)
 
 ## 运行项目

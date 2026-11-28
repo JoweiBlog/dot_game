@@ -4,7 +4,7 @@ import {
   SpriteFrame, TTFFont, UITransform, Vec3, view,
 } from 'cc';
 import {
-  beamArea, canPlace, canRemove, clear, clockOut, newBattle, place, removalRefund, rules,
+  beamArea, canPlace, canRemove, clear, clockOut, coffeeSlow, newBattle, place, removalRefund, rules,
   selectPriorityTarget, startWave, targetCenter, tick, upgrade, waves, weapons,
 } from './shared/battle.js';
 import { cols, entrances, goal, key, paths, rows } from './shared/level-one.js';
@@ -21,6 +21,7 @@ const step = 1 / 60;
 const inventory = [
   { weapon: weapons.stapler, x: 35 },
   { weapon: weapons.projector, x: 220 },
+  { weapon: weapons.coffeeMachine, x: 405 },
 ];
 const officeProps = ['desk-single', 'desk-double', 'plant-single', 'planter-short',
   'planter-long', 'meeting-long', 'meeting-round', 'cabinet-short', 'cabinet-long'];
@@ -64,12 +65,13 @@ const assets = new Set([
     'action-remove', 'action-upgrade'].map(name => 'hud/' + name),
   'glass-0-0', 'glass-0-1', 'glass-0-2', 'glass-1-0', 'glass-1-2',
 ]);
-for (const weapon of Object.values(weapons)) {
+for (const { weapon } of inventory) {
   const { hitFeedback, levels } = weapon;
   for (const level of levels) {
-    for (const pose of ('beam' in weapon ? projectorPoses : staplerPoses))
+    const poses = 'coffee' in weapon ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
+    for (const pose of poses)
       assets.add(towerArt(level.art, pose));
-    if (!('beam' in weapon)) assets.add(level.art + '/projectile-staple');
+    if (!('beam' in weapon) && !('coffee' in weapon)) assets.add(level.art + '/projectile-staple');
   }
   if (hitFeedback.impactArt) assets.add(hitFeedback.impactArt);
   for (const pose of hitFeedback.reactionFrames) {
@@ -372,6 +374,22 @@ export class OfficeBattle extends Component {
     this.controls.push({ x, y, w: actionWidth, h: actionHeight, action: enabled ? action : undefined });
   }
 
+  private drawCoffeeArea(g: Graphics, x: number, y: number, angle: number, span: number,
+    radius: number, alpha: number, preview = false) {
+    const halfAngle = span * Math.PI / 360;
+    const steps = 24;
+    g.moveTo(x - width / 2, height / 2 - y);
+    for (let i = 0; i <= steps; i++) {
+      const direction = angle + halfAngle * (2 * i / steps - 1);
+      const edge = preview ? 1 : .9 + .05 * Math.sin(i * 1.7) + .04 * Math.cos(i * .82);
+      g.lineTo(x - width / 2 + Math.cos(direction) * radius * edge,
+        height / 2 - y - Math.sin(direction) * radius * edge);
+    }
+    g.close();
+    g.fillColor = preview ? new Color(227, 170, 99, 60) : new Color(106, 54, 28, Math.round(150 * alpha));
+    g.fill();
+  }
+
   private render() {
     const battle = this.battle;
     const ground = this.groundInk;
@@ -384,6 +402,11 @@ export class OfficeBattle extends Component {
     this.usedLabels.clear();
     const entities: Entity[] = [];
     const transients: Entity[] = [];
+    for (const stain of battle.coffeeStains) {
+      const alpha = Math.min(1, (stain.expiresAt - battle.clock) / .25);
+      this.drawCoffeeArea(ground, centerX(stain.x), centerY(stain.y),
+        Math.atan2(stain.dy, stain.dx), stain.angle, stain.radius * cell, alpha);
+    }
     for (const object of battle.obstacles) {
       const art = 'furniture/' + object.type;
       const visualHeight = this.frames.get(art)!.originalSize.height / 2;
@@ -406,7 +429,14 @@ export class OfficeBattle extends Component {
       const dip = idle >= .82 && idle < 1.04;
       let pose = tower.fire > .15 ? 'fire-windup' : tower.fire > .1 ? 'fire-release'
         : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
-      if (tower.weapon.beam) {
+      if (tower.weapon.coffee) {
+        pose = 'idle-open';
+        if (tower.fire) {
+          const tier = tower.weapon.levels[tower.level];
+          this.drawCoffeeArea(ground, x, y, Math.atan2(tower.aimY, tower.aimX),
+            tower.weapon.coffee.angle, tier.radius * cell, 1, true);
+        }
+      } else if (tower.weapon.beam) {
         pose = tower.flash ? 'fire' : tower.fire ? 'charge'
           : time % 1.8 >= 1.35 ? 'idle-glow' : 'idle-open';
         if (tower.fire)
@@ -421,6 +451,11 @@ export class OfficeBattle extends Component {
     let speechCount = 0;
     for (const enemy of battle.enemies) {
       const x = centerX(enemy.x), y = centerY(enemy.y) + 12;
+      if (coffeeSlow(battle.coffeeStains, enemy, battle.clock) > 0) {
+        ground.ellipse(x - width / 2, height / 2 - centerY(enemy.y), 9, 3);
+        ground.fillColor = new Color(83, 40, 23, 180);
+        ground.fill();
+      }
       const walk = 'walk-0' + (1 + Math.floor(enemy.distance * 11) % 4);
       let pose = walk;
       if (enemy.hit > 0 && enemy.hitFeedback) {

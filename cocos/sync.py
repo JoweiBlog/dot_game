@@ -32,6 +32,7 @@ groups = {
     **{group: ("projectile-staple",) for group in ("weapons/stapler", "weapons/stapler/v2", "weapons/stapler/v3")},
     **{f"{group}/topdown": stapler_frames for group in ("weapons/stapler", "weapons/stapler/v2", "weapons/stapler/v3")},
     **{f"weapons/projector/v{level}/topdown": projector_frames for level in range(1, 4)},
+    **{f"weapons/coffee-machine/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
 }
 for group, names in groups.items():
     target = art / group
