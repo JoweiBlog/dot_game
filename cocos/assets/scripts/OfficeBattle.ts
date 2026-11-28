@@ -374,19 +374,109 @@ export class OfficeBattle extends Component {
     this.controls.push({ x, y, w: actionWidth, h: actionHeight, action: enabled ? action : undefined });
   }
 
-  private drawCoffeeArea(g: Graphics, x: number, y: number, angle: number, span: number,
-    radius: number, alpha: number, preview = false) {
-    const halfAngle = span * Math.PI / 360;
-    const steps = 24;
-    g.moveTo(x - width / 2, height / 2 - y);
-    for (let i = 0; i <= steps; i++) {
-      const direction = angle + halfAngle * (2 * i / steps - 1);
-      const edge = preview ? 1 : .9 + .05 * Math.sin(i * 1.7) + .04 * Math.cos(i * .82);
-      g.lineTo(x - width / 2 + Math.cos(direction) * radius * edge,
-        height / 2 - y - Math.sin(direction) * radius * edge);
+  private drawCoffeePuddle(g: Graphics, x: number, y: number, angle: number,
+    radius: number, age: number, alpha: number, shapePhase: number) {
+    const growth = 1 - Math.max(0, 1 - age / .32) ** 2;
+    const fx = Math.cos(angle), fy = -Math.sin(angle);
+    const cx = x - width / 2 + fx * radius * (.18 + .36 * growth);
+    const cy = height / 2 - y + fy * radius * (.18 + .36 * growth);
+    const point = (forward: number, side: number) => ({
+      x: cx + radius * growth * (fx * forward - fy * side),
+      y: cy + radius * growth * (fy * forward + fx * side),
+    });
+    const outline = (scale: number, color: Color) => {
+      const points = Array.from({ length: 16 }, (_, i) => {
+        const t = i * Math.PI / 8;
+        const edge = 1 + .14 * Math.sin(3 * t + shapePhase) + .11 * Math.sin(5 * t - shapePhase * 2);
+        return point(Math.cos(t) * .41 * scale * edge, Math.sin(t) * .55 * scale * edge);
+      });
+      const last = points[points.length - 1];
+      g.moveTo((last.x + points[0].x) / 2, (last.y + points[0].y) / 2);
+      for (let i = 0; i < points.length; i++) {
+        const current = points[i], next = points[(i + 1) % points.length];
+        g.quadraticCurveTo(current.x, current.y, (current.x + next.x) / 2, (current.y + next.y) / 2);
+      }
+      g.close();
+      g.fillColor = color;
+      g.fill();
+    };
+    outline(1, new Color(108, 52, 30, 125 * alpha));
+    outline(.89, new Color(177, 95, 46, 58 * alpha));
+    g.lineWidth = 2;
+    g.strokeColor = new Color(255, 194, 121, (100 + 25 * Math.sin(age * 5)) * alpha * growth);
+    const start = point(.02, .35), control = point(.22, .43), end = point(.31, .24);
+    g.moveTo(start.x, start.y);
+    g.quadraticCurveTo(control.x, control.y, end.x, end.y);
+    g.stroke();
+    for (let i = 0; i < 6; i++) {
+      const bubble = point(Math.cos(i * 2.4) * .26, Math.sin(i * 2.4) * .34);
+      g.circle(bubble.x, bubble.y, (.9 + i % 3) * growth);
     }
-    g.close();
-    g.fillColor = preview ? new Color(227, 170, 99, 60) : new Color(106, 54, 28, Math.round(150 * alpha));
+    g.fillColor = new Color(244, 174, 108, 125 * alpha);
+    g.fill();
+  }
+
+  private drawCoffeeSteam(g: Graphics, x: number, y: number, angle: number, time: number, pressure: number) {
+    const cx = x - width / 2 + Math.cos(angle) * 12;
+    const cy = height / 2 - y - Math.sin(angle) * 12 + 8;
+    for (let i = 0; i < 3; i++) {
+      const phase = (time * (1 + pressure) + i / 3) % 1;
+      g.lineWidth = 2 + pressure;
+      g.strokeColor = new Color(255, 232, 198, Math.sin(phase * Math.PI) * (80 + pressure * 90));
+      const px = cx + (i - 1) * 5, py = cy + phase * 15;
+      g.moveTo(px, py);
+      g.bezierCurveTo(px - 5, py + 4, px + 5, py + 7, px + 1, py + 11);
+      g.stroke();
+    }
+  }
+
+  private drawCoffeeSpray(g: Graphics, x: number, y: number, angle: number, radius: number, progress: number, level: number) {
+    const fade = 1 - progress;
+    for (let i = 0; i < 15 + level * 5; i++) {
+      const direction = angle + ((i % 5) - 2) * .21;
+      const travel = 14 + radius * (.2 + (i % 3) * .24) * (1 - fade ** 2);
+      const dx = Math.cos(direction), dy = -Math.sin(direction);
+      const px = x - width / 2 + dx * travel;
+      const py = height / 2 - y + dy * travel + Math.sin(Math.PI * progress) * (7 + i % 3 * 5 + level * 4);
+      g.lineWidth = (2 + i % 3) * fade;
+      g.strokeColor = new Color(223, 134, 65, 245 * fade);
+      const tail = (7 + i % 3 * 5) * fade;
+      g.moveTo(px - dx * tail, py - dy * tail);
+      g.lineTo(px, py);
+      g.stroke();
+      g.circle(px, py, (1.5 + i % 3) * fade);
+      g.fillColor = new Color(255, 207, 145, 248 * fade);
+      g.fill();
+    }
+  }
+
+  private drawCoffeeSteps(g: Graphics, x: number, y: number, distance: number, facing: number, slow: number) {
+    const phase = (distance * 5.5) % 1;
+    const cx = x - width / 2, cy = height / 2 - y;
+    g.ellipse(cx, cy, 10 + slow * 13, 4 + Math.sin(phase * Math.PI) * 2);
+    g.fillColor = new Color(87, 41, 23, 214);
+    g.fill();
+
+    const foot = (phase < .5 ? -1 : 1) * 5;
+    const step = (phase * 2) % 1;
+    const lift = Math.sin(step * Math.PI);
+    for (const offset of [-3, 2]) {
+      g.lineWidth = 2 + slow * 3;
+      g.strokeColor = new Color(235, 151, 84, 235 * lift);
+      g.moveTo(cx + foot + offset - facing * (5 + slow * 16) * lift, cy - 2);
+      g.quadraticCurveTo(cx + foot + offset - facing * 4, cy - 1,
+        cx + foot + offset, cy + lift * (3 + slow * 5));
+      g.stroke();
+    }
+    const splash = Math.min(1, step * 2.2);
+    const arc = Math.sin(splash * Math.PI);
+    for (let i = 0; i < Math.round(4 + slow * 9); i++) {
+      const side = i % 2 ? -1 : 1;
+      const reach = 5 + splash * (6 + i * 1.5 + slow * 8);
+      g.ellipse(cx + foot + side * reach, cy + arc * (3 + i % 3 * 2 + slow * 4),
+        2.5 * (1 - splash) + .5, 1.5 * (1 - splash) + .5);
+    }
+    g.fillColor = new Color(255, 183, 107, 245 * (1 - splash));
     g.fill();
   }
 
@@ -404,8 +494,11 @@ export class OfficeBattle extends Component {
     const transients: Entity[] = [];
     for (const stain of battle.coffeeStains) {
       const alpha = Math.min(1, (stain.expiresAt - battle.clock) / .25);
-      this.drawCoffeeArea(ground, centerX(stain.x), centerY(stain.y),
-        Math.atan2(stain.dy, stain.dx), stain.angle, stain.radius * cell, alpha);
+      const age = battle.clock - stain.createdAt;
+      const x = centerX(stain.x), y = centerY(stain.y);
+      const angle = Math.atan2(stain.dy, stain.dx), radius = stain.radius * cell;
+      if (age > 0) this.drawCoffeePuddle(ground, x, y, angle, radius, age, alpha, stain.shapePhase);
+      if (age < .28) this.drawCoffeeSpray(overlay, x, y, angle, radius, age / .28, stain.level);
     }
     for (const object of battle.obstacles) {
       const art = 'furniture/' + object.type;
@@ -431,16 +524,15 @@ export class OfficeBattle extends Component {
         : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
       if (tower.weapon.coffee) {
         pose = 'idle-open';
-        if (tower.fire) {
-          const tier = tower.weapon.levels[tower.level];
-          this.drawCoffeeArea(ground, x, y, Math.atan2(tower.aimY, tower.aimX),
-            tower.weapon.coffee.angle, tier.radius * cell, 1, true);
-        }
+        const pressure = tower.fire > 0 ? 1 - tower.fire / tower.weapon.coffee.windup : 0;
+        this.drawCoffeeSteam(overlay, x, y, Math.atan2(tower.aimY, tower.aimX), time, pressure);
       } else if (tower.weapon.beam) {
         pose = tower.flash ? 'fire' : tower.fire ? 'charge'
           : time % 1.8 >= 1.35 ? 'idle-glow' : 'idle-open';
-        if (tower.fire)
-          this.drawBeam(ground, beamArea(tower), 0, true);
+        if (tower.fire) {
+          const tier = tower.weapon.levels[tower.level];
+          this.drawBeam(ground, beamArea(tower), 1 - tower.fire / tower.weapon.beam.windup, true, tier.glow, tower.level);
+        }
       }
       const art = towerArt(tower.weapon.levels[tower.level].art, pose);
       const idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
@@ -451,11 +543,8 @@ export class OfficeBattle extends Component {
     let speechCount = 0;
     for (const enemy of battle.enemies) {
       const x = centerX(enemy.x), y = centerY(enemy.y) + 12;
-      if (coffeeSlow(battle.coffeeStains, enemy, battle.clock) > 0) {
-        ground.ellipse(x - width / 2, height / 2 - centerY(enemy.y), 9, 3);
-        ground.fillColor = new Color(83, 40, 23, 180);
-        ground.fill();
-      }
+      const slow = coffeeSlow(battle.coffeeStains, enemy, battle.clock);
+      if (slow > 0) this.drawCoffeeSteps(overlay, x, y, enemy.distance, enemy.facing, slow);
       const walk = 'walk-0' + (1 + Math.floor(enemy.distance * 11) % 4);
       let pose = walk;
       if (enemy.hit > 0 && enemy.hitFeedback) {
@@ -495,8 +584,24 @@ export class OfficeBattle extends Component {
           this.box(overlay, x - effect.size / 2, y - 1, effect.size, 2, new Color(165, 246, 255, 230 * alpha));
           this.box(overlay, x - 1, y - effect.size / 3, 2, effect.size * 2 / 3, new Color(240, 255, 255, 225 * alpha));
         }
+      } else if (effect.type === 'coffee-hit') {
+        const cx = x - width / 2, cy = height / 2 - y;
+        const age = 1 - alpha;
+        for (let i = 0; i < 4 + effect.level * 2; i++) {
+          const angle = i * Math.PI * 2 / (4 + effect.level * 2);
+          const reach = 5 + age * (12 + effect.level * 4);
+          overlay.circle(cx + Math.cos(angle) * reach, cy + Math.sin(angle) * reach * .4 + 7 * Math.sin(age * Math.PI), 2 * alpha);
+        }
+        overlay.fillColor = new Color(255, 172, 88, 235 * alpha);
+        overlay.fill();
+        if (effect.level === 2) {
+          overlay.ellipse(cx, cy, 8 + age * 23, 3 + age * 9);
+          overlay.lineWidth = 2;
+          overlay.strokeColor = new Color(255, 185, 98, 220 * alpha);
+          overlay.stroke();
+        }
       } else if (effect.type === 'beam') {
-        this.drawBeam(ground, effect, effect.glow * alpha);
+        this.drawBeam(overlay, effect, 1 - alpha, false, effect.glow, effect.level);
       } else if (effect.type === 'escape') {
         this.label(this.worldLabels, 'escape', '有空吗？ −1', goalX, goalY - 93, 16, red);
       }
@@ -610,23 +715,87 @@ export class OfficeBattle extends Component {
     g.lineCap = Graphics.LineCap.BUTT;
   }
 
-  private drawBeam(g: Graphics, beam: ReturnType<typeof beamArea>, glow: number, charging = false) {
+  private drawBeam(g: Graphics, beam: ReturnType<typeof beamArea>, age: number, charging: boolean, glow: number, level: number) {
     const x = centerX(beam.x) - width / 2, y = height / 2 - centerY(beam.y);
-    const dx = beam.dx * beam.length * cell, dy = -beam.dy * beam.length * cell;
-    const w = beam.width * cell;
-    const band = (thickness: number, color: Color) => {
-      const px = beam.dy * thickness / 2, py = beam.dx * thickness / 2;
-      g.moveTo(x + px, y + py);
-      g.lineTo(x + dx + px, y + dy + py);
-      g.lineTo(x + dx - px, y + dy - py);
-      g.lineTo(x - px, y - py);
+    const length = beam.length * cell, spread = beam.width * cell;
+    const fx = beam.dx, fy = -beam.dy, sx = -fy, sy = fx;
+    const move = (along: number, across: number) => g.moveTo(x + fx * along + sx * across, y + fy * along + sy * across);
+    const line = (along: number, across: number) => g.lineTo(x + fx * along + sx * across, y + fy * along + sy * across);
+    const fill = (color: Color) => {
       g.close();
       g.fillColor = color;
       g.fill();
     };
-    band(w, new Color(67, 221, 244, glow > 0 ? Math.round(glow / 2) : 48));
-    if (glow > 0) band(w * .32, new Color(209, 251, 255, Math.round(glow)));
-    else if (charging) band(2, new Color(151, 239, 255, 185));
+    const band = (start: number, end: number, halfWidth: number, color: Color, offset = 0) => {
+      move(start, offset - halfWidth);
+      line(end, offset - halfWidth * .55);
+      line(end, offset + halfWidth * .55);
+      line(start, offset + halfWidth);
+      fill(color);
+    };
+    const orb = (radius: number, color: Color) => {
+      g.circle(x, y, radius);
+      g.fillColor = color;
+      g.fill();
+    };
+    if (charging) {
+      band(0, length, .6 + age, new Color(102, 224, 255, 50 + 100 * age));
+      orb(5 + age * 9, new Color(55, 155, 255, 70 + age * 60));
+      orb(2 + age * 4, new Color(224, 255, 255, 125 + age * 120));
+      const sparks = 6 + level * 3;
+      for (let i = 0; i < sparks; i++) {
+        const angle = i * 2 * Math.PI / sparks + age * 3;
+        const radius = 24 * (1 - age) + 7;
+        g.circle(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, 1.8);
+      }
+      g.fillColor = new Color(157, 240, 255, 180);
+      g.fill();
+      return;
+    }
+
+    const fade = 1 - age;
+    const flash = Math.max(0, 1 - age * 3);
+    band(0, length, spread * (.72 + age * .35), new Color(80, 94, 255, glow * fade * .34));
+    band(0, length, spread * (.19 + flash * .24), new Color(35, 222, 255, glow * fade * .8));
+    band(0, length, 1 + spread * (.035 + flash * .12), new Color(240, 255, 255, 255 * fade));
+    for (let pair = 1; pair <= level; pair++) {
+      const offset = spread * (.24 + pair * .19 + age * .14);
+      const start = spread * (.12 + pair * .14);
+      const color = pair === 1
+        ? new Color(129, 238, 255, glow * fade)
+        : new Color(191, 153, 255, glow * fade * .85);
+      band(start, length, 1.2 + 2 * flash, color, offset);
+      band(start, length, 1.2 + 2 * flash, color, -offset);
+    }
+    const streaks = 8 + level * 4;
+    for (let i = 0; i < streaks; i++) {
+      const start = length * ((i / streaks + age * .65) % 1);
+      const offset = (i % 2 ? 1 : -1) * spread * (.21 + (i % 3) * .095 + age * .38);
+      band(start, Math.min(length, start + 12 + 38 * fade), 1.25 * fade,
+        new Color(162, 239, 255, 215 * fade), offset);
+    }
+
+    for (let i = 0; i <= level; i++) {
+      const ringAge = age - i * .12;
+      if (ringAge < 0) continue;
+      g.circle(x, y, 8 + ringAge * spread * (.9 + level * .14));
+      g.lineWidth = 1 + 2 * fade;
+      g.strokeColor = new Color(95, 216, 255, glow * fade / (1 + i * .3));
+      g.stroke();
+    }
+    if (flash > 0) {
+      const radius = spread * (.35 + flash * .28 + level * .12);
+      orb(radius * .65, new Color(116, 204, 255, glow * flash));
+      move(-radius * .7, 0);
+      line(-2, 3);
+      line(0, radius);
+      line(3, 3);
+      line(radius * 1.6, 0);
+      line(3, -3);
+      line(0, -radius);
+      line(-2, -3);
+      fill(new Color(246, 255, 255, 255 * flash));
+    }
   }
 
   private range(g: Graphics, x: number, y: number, radius: number, color: Color) {

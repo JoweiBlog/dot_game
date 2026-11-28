@@ -47,11 +47,11 @@ export const weapons = {
     name: '投影仪',
     w: 1,
     h: 1,
-    beam: { width: 0.8, windup: 0.35 },
+    beam: { width: 0.8, windup: 0.24, flash: 0.24 },
     levels: [
-      { cost: 60, damage: 12, range: 4, cycle: 1.6, art: 'weapons/projector/v1', muzzle: 0.38, glow: 145 },
-      { cost: 55, damage: 17, range: 4.5, cycle: 1.5, art: 'weapons/projector/v2', muzzle: 0.4, glow: 180 },
-      { cost: 85, damage: 23, range: 5, cycle: 1.4, art: 'weapons/projector/v3', muzzle: 0.41, glow: 220 },
+      { cost: 60, damage: 10, range: 3.3, cycle: 1.35, art: 'weapons/projector/v1', muzzle: 0.38, glow: 145 },
+      { cost: 55, damage: 13, range: 3.7, cycle: 1.25, art: 'weapons/projector/v2', muzzle: 0.4, glow: 180 },
+      { cost: 85, damage: 16, range: 4.1, cycle: 1.15, art: 'weapons/projector/v3', muzzle: 0.41, glow: 220 },
     ],
     hitFeedback: {
       reactionFrames: ['hit-light'],
@@ -65,11 +65,11 @@ export const weapons = {
     name: '咖啡机',
     w: 1,
     h: 1,
-    coffee: { angle: 145, windup: 0.3, cycle: 3.5, duration: 2.5, interval: 0.5 },
+    coffee: { angle: 145, windup: 0.3, cycle: 1, duration: 2, interval: 0.5 },
     levels: [
       { cost: 50, damage: 2, range: 2.8, radius: 2.8, slow: 0.30, art: 'weapons/coffee-machine/v1' },
-      { cost: 55, damage: 2, range: 3.3, radius: 3.3, slow: 0.42, art: 'weapons/coffee-machine/v2' },
-      { cost: 80, damage: 3, range: 3.8, radius: 3.8, slow: 0.55, art: 'weapons/coffee-machine/v3' },
+      { cost: 55, damage: 3, range: 3.3, radius: 3.3, slow: 0.45, art: 'weapons/coffee-machine/v2' },
+      { cost: 80, damage: 4, range: 3.8, radius: 3.8, slow: 0.60, art: 'weapons/coffee-machine/v3' },
     ],
     hitFeedback: {
       reactionFrames: ['hit-01'],
@@ -115,7 +115,7 @@ export const waves = [
   },
 ];
 export const rules = {
-  gold: 100,
+  gold: 1000,
   lives: 5,
   waveBreak: 8,
   waveWarning: 2,
@@ -135,6 +135,7 @@ export function newBattle() {
     effects: [],
     projectiles: [],
     coffeeStains: [],
+    coffeeHitTimes: new WeakMap(),
     priorityTarget: null,
     phase: 'ready',
     clock: 0,
@@ -478,9 +479,9 @@ function tickBeam(b, tower, tier, dt, reactions) {
   tower.fire = Math.max(0, tower.fire - dt);
   if (tower.fire > 1e-8) return;
   tower.fire = 0;
-  tower.flash = 0.12;
+  tower.flash = tower.weapon.beam.flash;
   const beam = beamArea(tower);
-  b.effects.push({ type: 'beam', ...beam, glow: tier.glow, left: tower.flash, total: tower.flash });
+  b.effects.push({ type: 'beam', ...beam, level: tower.level, glow: tier.glow, left: tower.flash, total: tower.flash });
   const attack = { weapon: tower.weapon, damage: tier.damage, hitFeedback: tower.weapon.hitFeedback };
   for (const enemy of b.enemies) {
     if (insideBeam(enemy, beam))
@@ -519,22 +520,27 @@ function obstacleInCoffeeStain(stain, obstacle) {
 }
 
 function tickCoffeeStains(b, reactions) {
-  for (const stain of b.coffeeStains) {
-    while (stain.nextHitAt <= b.clock + 1e-8 && stain.nextHitAt < stain.expiresAt - 1e-8) {
-      for (const enemy of b.enemies) {
-        if (isAlive(enemy) && insideCoffeeStain(stain, enemy.x, enemy.y))
-          hitEnemy(b, enemy, stain, enemy.x, enemy.y, reactions);
-      }
-      for (const obstacle of b.obstacles) {
-        if (obstacleInCoffeeStain(stain, obstacle)) {
-          const { x, y } = targetCenter(obstacle);
-          hitEnemy(b, obstacle, stain, x, y, reactions);
-        }
-      }
-      stain.nextHitAt += stain.interval;
+  b.coffeeStains = b.coffeeStains.filter(stain => b.clock + 1e-8 < stain.expiresAt);
+  if (!b.coffeeStains.length) return;
+  for (const target of [...b.enemies, ...b.obstacles]) {
+    if (!isAlive(target) || b.clock + 1e-8 < (b.coffeeHitTimes.get(target) ?? 0)) continue;
+    const obstacle = target.kind === 'obstacle';
+    let strongest = null;
+    let ready = false;
+    for (const stain of b.coffeeStains) {
+      const covered = obstacle ? obstacleInCoffeeStain(stain, target) : insideCoffeeStain(target, stain);
+      if (!covered) continue;
+      if (!strongest || stain.damage > strongest.damage) strongest = stain;
+      if (b.clock + 1e-8 >= stain.createdAt + stain.interval) ready = true;
+    }
+    if (!ready) continue;
+    b.coffeeHitTimes.set(target, b.clock + strongest.interval);
+    const { x, y } = targetCenter(target);
+    hitEnemy(b, target, strongest, x, y, reactions);
+    if (!obstacle && strongest.level > 0) {
+      b.effects.push({ type: 'coffee-hit', x, y, level: strongest.level, left: .28, total: .28 });
     }
   }
-  b.coffeeStains = b.coffeeStains.filter(stain => b.clock + 1e-8 < stain.expiresAt);
 }
 
 function tickCoffeeMachine(b, tower, tier, dt) {
@@ -566,7 +572,8 @@ function tickCoffeeMachine(b, tower, tier, dt) {
     angle, halfAngleCos: Math.cos(angle * Math.PI / 360),
     radius: tier.radius, slow: tier.slow, damage: tier.damage,
     weapon, hitFeedback: weapon.hitFeedback, interval,
-    createdAt: b.clock, expiresAt: b.clock + duration, nextHitAt: b.clock + interval,
+    level: tower.level, shapePhase: Math.random() * 2 * Math.PI,
+    createdAt: b.clock, expiresAt: b.clock + duration,
   });
 }
 
