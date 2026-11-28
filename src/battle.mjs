@@ -149,6 +149,8 @@ export const rules = {
   lives: 5,
   waveBreak: 8,
   waveWarning: 2,
+  spawnGap: .12,
+  entranceClearance: 1.25,
   hitReactionProtection: 1,
   enemies: waves.reduce((sum, w) => sum + w.count, 0),
 };
@@ -173,7 +175,9 @@ export function newBattle() {
     wave: 0,
     waveStartedAt: 0,
     waveSpawned: 0,
-    waveBatches: 0,
+    wavePending: 0,
+    nextSpawnAt: Infinity,
+    nextBatchAt: Infinity,
     nextWaveAt: null,
     spawned: 0,
     kills: 0,
@@ -194,7 +198,6 @@ export function canPlace(b, x, y, weapon = weapons.stapler) {
 /** @param {(typeof weapons)[keyof typeof weapons]} [weapon] */
 export function place(b, x, y, weapon = weapons.stapler) {
   if (!canPlace(b, x, y, weapon)) return false;
-  b.gold -= weapon.levels[0].cost;
   const { w, h } = weapon;
   const tower = {
     type: 'tower',
@@ -214,6 +217,7 @@ export function place(b, x, y, weapon = weapons.stapler) {
   };
   for (const id of tower.cells) b.tiles.set(id, tower);
   b.towers.push(tower);
+  b.gold -= weapon.levels[0].cost;
   return true;
 }
 export function upgrade(b, tower) {
@@ -265,7 +269,9 @@ export function startWave(b) {
   }
   b.waveStartedAt = b.clock;
   b.waveSpawned = 0;
-  b.waveBatches = 0;
+  b.wavePending = 0;
+  b.nextSpawnAt = b.clock + rules.waveWarning;
+  b.nextBatchAt = b.nextSpawnAt;
   b.nextWaveAt = null;
   return true;
 }
@@ -444,7 +450,7 @@ function hitEnemy(b, target, { weapon, damage, hitFeedback }, x, y, reactions) {
       total: 0.55,
       facing: target.facing,
     });
-  } else if (target.hit <= 0 && b.clock + 1e-8 >= target.reactionReadyAt && hitFeedback.reactionDuration > 0) {
+  } else if (reactions && target.hit <= 0 && b.clock + 1e-8 >= target.reactionReadyAt && hitFeedback.reactionDuration > 0) {
     let candidate = reactions.get(target);
     if (!candidate || damage > candidate.damage) {
       candidate = { damage, byWeapon: new Map() };
@@ -462,7 +468,7 @@ function playHitReactions(b, reactions) {
     const index = choices.length === 1 ? 0 : Math.floor(Math.random() * choices.length);
     enemy.hitFeedback = choices[index];
     enemy.hit = enemy.hitFeedback.reactionDuration;
-    enemy.reactionReadyAt = b.clock + rules.hitReactionProtection;
+    enemy.reactionReadyAt = b.clock + enemy.hit + rules.hitReactionProtection;
   }
 }
 
@@ -576,24 +582,23 @@ function obstacleInSector(sector, obstacle) {
   return false;
 }
 
-function tickCoffeeStains(b, reactions) {
+function tickCoffeeStains(b) {
   b.coffeeStains = b.coffeeStains.filter(stain => b.clock + 1e-8 < stain.expiresAt);
   if (!b.coffeeStains.length) return;
   for (const target of [...b.enemies, ...b.obstacles]) {
     if (!isAlive(target) || b.clock + 1e-8 < (b.coffeeHitTimes.get(target) ?? 0)) continue;
     const obstacle = target.kind === 'obstacle';
     let strongest = null;
-    let ready = false;
     for (const stain of b.coffeeStains) {
-      const covered = obstacle ? obstacleInSector(stain, target) : insideSector(target, stain);
+      if (b.clock + 1e-8 < stain.createdAt + stain.interval) continue;
+      const covered = obstacle ? obstacleInSector(stain, target) : insideSector(stain, target.x, target.y);
       if (!covered) continue;
       if (!strongest || stain.damage > strongest.damage) strongest = stain;
-      if (b.clock + 1e-8 >= stain.createdAt + stain.interval) ready = true;
     }
-    if (!ready) continue;
+    if (!strongest) continue;
     b.coffeeHitTimes.set(target, b.clock + strongest.interval);
     const { x, y } = targetCenter(target);
-    hitEnemy(b, target, strongest, x, y, reactions);
+    hitEnemy(b, target, strongest, x, y);
     if (!obstacle && strongest.level > 0) {
       b.effects.push({ type: 'coffee-hit', x, y, level: strongest.level, left: .28, total: .28 });
     }
@@ -706,6 +711,32 @@ function advanceStampShells(b, dt, reactions) {
   });
 }
 
+function spawnWaveEnemy(b, wave) {
+  if (b.nextWaveAt !== null || b.waveSpawned >= wave.count || b.clock + 1e-8 < b.nextSpawnAt) return;
+  if (!b.wavePending) {
+    if (b.clock + 1e-8 < b.nextBatchAt) return;
+    const maxBatch = Math.min(3, wave.count - b.waveSpawned);
+    b.wavePending = 1 + Math.floor(Math.random() * maxBatch);
+    b.nextBatchAt = b.clock + wave.interval;
+  }
+
+  const route = b.waveSpawned % paths.length;
+  const [x, y] = paths[route][0];
+  if (b.enemies.some(enemy => isAlive(enemy) && Math.hypot(enemy.x - x, enemy.y - y) < rules.entranceClearance)) return;
+  const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
+  const stats = enemyTypes[type] ?? wave;
+  b.enemies.push({
+    type, route, x, y, facing: 1, hp: stats.hp, stats,
+    distance: 0, remaining: Infinity, hit: 0, hitFeedback: null, reactionReadyAt: 0,
+    paperSlowUntil: [0, 0, 0],
+    speech: createDialogue(type, b.spawned, b.clock),
+  });
+  b.waveSpawned++;
+  b.spawned++;
+  b.wavePending--;
+  b.nextSpawnAt = b.clock + rules.spawnGap;
+}
+
 export function tick(b, dt) {
   b.effects = b.effects.filter((effect) => (effect.left -= dt) > 0);
   if (!active(b)) return;
@@ -713,35 +744,7 @@ export function tick(b, dt) {
   b.clock += dt;
   if (b.nextWaveAt !== null && b.clock + 1e-8 >= b.nextWaveAt) startWave(b);
   const wave = waves[b.wave];
-  while (b.nextWaveAt === null && b.waveSpawned < wave.count &&
-         b.clock - b.waveStartedAt + 1e-8 >= rules.waveWarning + b.waveBatches * wave.interval) {
-    const maxBatch = Math.min(3, wave.count - b.waveSpawned);
-    const batchSize = 1 + Math.floor(Math.random() * maxBatch);
-    b.waveBatches++;
-    for (let i = 0; i < batchSize; i++) {
-      const route = b.waveSpawned % paths.length;
-      const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
-      const stats = enemyTypes[type] ?? wave;
-      b.enemies.push({
-        type,
-        route,
-        x: paths[route][0][0],
-        y: paths[route][0][1],
-        facing: 1,
-        hp: stats.hp,
-        stats,
-        distance: 0,
-        remaining: Infinity,
-        hit: 0,
-        hitFeedback: null,
-        reactionReadyAt: 0,
-        paperSlowUntil: [0, 0, 0],
-        speech: createDialogue(type, b.spawned, b.clock),
-      });
-      b.waveSpawned++;
-      b.spawned++;
-    }
-  }
+  spawnWaveEnemy(b, wave);
   for (const e of b.enemies) {
     e.hit = Math.max(0, e.hit - dt);
     e.previousX = e.x;
@@ -754,7 +757,7 @@ export function tick(b, dt) {
   const reactions = new Map();
   advanceProjectiles(b, dt, reactions);
   advanceStampShells(b, dt, reactions);
-  tickCoffeeStains(b, reactions);
+  tickCoffeeStains(b);
   for (const t of b.towers) {
     const tier = t.weapon.levels[t.level];
     if (t.weapon.beam) {

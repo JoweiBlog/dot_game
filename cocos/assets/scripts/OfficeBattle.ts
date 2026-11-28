@@ -1,6 +1,6 @@
 import {
   _decorator, Canvas, Color, Component, EventMouse, EventTouch, game, Game, Graphics, ImageAsset,
-  input, Input, Label, Layers, Node, ResolutionPolicy, resources, Sprite,
+  input, Input, Label, Layers, Mask, Node, ResolutionPolicy, resources, Sprite,
   SpriteFrame, TTFFont, UITransform, Vec3, view,
 } from 'cc';
 import {
@@ -18,19 +18,21 @@ const top = 90;
 const boardWidth = cols * cell;
 const boardHeight = rows * cell;
 const step = 1 / 60;
-const inventory = [
-  { weapon: weapons.stapler, x: 35 },
-  { weapon: weapons.projector, x: 220 },
-  { weapon: weapons.coffeeMachine, x: 405 },
-  { weapon: weapons.shredder, x: 590 },
-  { weapon: weapons.stampCannon, x: 775 },
+const shelf = { x: 24, y: 577, w: 1072, h: 45, cardWidth: 160, pitch: 172 };
+const shelfWeapons = [
+  weapons.stapler, weapons.projector, weapons.coffeeMachine, weapons.shredder, weapons.stampCannon,
 ];
+const shelfContentWidth = (shelfWeapons.length - 1) * shelf.pitch + shelf.cardWidth;
+const shelfInset = Math.max(0, (shelf.w - shelfContentWidth) / 2);
+const inventory = shelfWeapons.map((weapon, index) => ({ weapon, x: shelf.x + shelfInset + index * shelf.pitch }));
+const shelfScrollMax = Math.max(0, shelfContentWidth - shelf.w);
+const shelfOverscroll = 34;
 const officeProps = ['desk-single', 'desk-double', 'plant-single', 'planter-short',
   'planter-long', 'meeting-long', 'meeting-round', 'cabinet-short', 'cabinet-long'];
 const actor = 'enemies/office-worker/';
 const blameShifter = 'enemies/blame-shifter/';
 const enemyArt = (type: string) => type === 'blame-shifter' ? blameShifter : actor;
-const enemyPoses = ['walk-01', 'walk-02', 'walk-03', 'walk-04', 'death-01', 'death-02', 'death-03'];
+const enemyPoses = ['walk-01', 'walk-02', 'walk-03', 'walk-04', 'death-03'];
 const staplerPoses = ['idle-open', 'idle-dip', 'fire-windup', 'fire-release', 'fire-recover'];
 const projectorPoses = ['idle-open', 'idle-glow', 'charge', 'fire'];
 const towerArt = (art: string, pose: string) => art + '/topdown/' + pose;
@@ -63,7 +65,7 @@ const assets = new Set([
   'props/entrance', 'props/goal',
   ...enemyPoses.map(pose => actor + pose),
   ...enemyPoses.map(pose => blameShifter + pose),
-  ...['logo', 'alarm', 'coin', 'speech-body', 'speech-tail',
+  ...['logo', 'coin', 'speech-body', 'speech-tail',
     'action-remove', 'action-upgrade'].map(name => 'hud/' + name),
   'glass-0-0', 'glass-0-1', 'glass-0-2', 'glass-1-0', 'glass-1-2',
 ]);
@@ -84,7 +86,7 @@ for (const { weapon } of inventory) {
 
 type Point = { x: number; y: number };
 type Bounds = { x: number; y: number; w: number; h: number };
-type Entity = { art: string; x: number; y: number; w: number; h: number; anchor?: number; facing?: number; alpha?: number; angle?: number; object?: object };
+type Entity = { art: string; x: number; y: number; w: number; h: number; depthY?: number; anchor?: number; facing?: number; alpha?: number; angle?: number; object?: object };
 type Control = Bounds & { action?: () => void };
 type ObjectAction = 'remove' | 'upgrade';
 const mouseId = -1;
@@ -95,10 +97,15 @@ export class OfficeBattle extends Component {
   private selected: any = null;
   private drag: Point | null = null;
   private dragWeapon: (typeof inventory)[number]['weapon'] | null = null;
+  private shelfOffset = 0;
+  private shelfGesture: { start: Point; offset: number; item?: typeof inventory[number]; scrolling: boolean } | null = null;
+  private shelfContent!: Node;
+  private shelfInk!: Graphics;
   private touchId: number | null = null;
   private paused = false;
   private elapsed = 0;
   private visualTime = 0;
+  private clockOutStartedAt = 0;
   private ready = false;
   private root!: Node;
   private scenery!: Node;
@@ -134,6 +141,12 @@ export class OfficeBattle extends Component {
     this.speechLayer = this.child(this.root, '敌人台词');
     this.controlsInk = this.child(this.root, '战斗界面').addComponent(Graphics);
     this.textLayer = this.child(this.root, '界面内容');
+    const viewport = this.child(this.textLayer, '武器库裁切区');
+    this.at(viewport, shelf.x + shelf.w / 2, shelf.y + shelf.h / 2);
+    viewport.getComponent(UITransform)!.setContentSize(shelf.w, shelf.h);
+    viewport.addComponent(Mask);
+    this.shelfContent = this.child(viewport, '武器卡片');
+    this.shelfInk = this.child(this.shelfContent, '卡片底色').addComponent(Graphics);
     this.dragSprite = this.sprite(this.root, '拖拽武器预览');
     this.dragSprite.node.active = false;
     this.label(this.textLayer, 'loading', '正在加载办公室…', width / 2, height / 2, 26);
@@ -203,6 +216,15 @@ export class OfficeBattle extends Component {
         this.elapsed -= step;
       }
     }
+    if (!this.shelfGesture) {
+      const edge = Math.max(0, Math.min(shelfScrollMax, this.shelfOffset));
+      const change = this.shelfOffset - edge;
+      this.shelfOffset = Math.abs(change) < .1 ? edge : edge + change * Math.exp(-18 * dt);
+    }
+    if (this.battle.phase === 'clockout') {
+      clockOut(this.battle);
+      this.clockOutStartedAt = this.visualTime;
+    }
     this.render();
   }
 
@@ -271,10 +293,10 @@ export class OfficeBattle extends Component {
     }
     this.stamp(this.textLayer, 'hud/logo', 79, 22, 135, 38);
     this.stamp(this.textLayer, 'hud/coin', 444, 22, 29, 29);
-    for (let i = 0; i < rules.lives; i++)
-      this.stamp(this.textLayer, 'hud/alarm', 826 + i * 35, 22, 28, 32).node.name = 'life-' + i;
-    for (const { weapon, x } of inventory)
-      this.stamp(this.textLayer, towerArt(weapon.levels[0].art, 'idle-open'), x + 108, 607, 43, 39);
+    for (const { weapon, x } of inventory) {
+      this.stamp(this.shelfContent, towerArt(weapon.levels[0].art, 'idle-open'), x + 32, 599.5, 44, 40);
+      this.stamp(this.shelfContent, 'hud/coin', x + 82.5, 610, 13, 13);
+    }
   }
 
   private buildRoad() {
@@ -620,8 +642,8 @@ export class OfficeBattle extends Component {
     }
     for (const [x, y] of entrances)
       entities.push({ art: 'props/entrance', x: centerX(x) - 4, y: centerY(y) + 15, w: 43, h: 75, anchor: 1 });
-    const goalX = centerX(goal[0]) - 32;
-    const goalY = centerY(goal[1]) + 26;
+    const goalX = this.goalScreenX();
+    const goalY = this.goalScreenY();
     entities.push({ art: 'props/goal', x: goalX, y: goalY, w: 105, h: 100, anchor: 1 });
     for (const tower of battle.towers) {
       const x = centerX(tower.x + (tower.w - 1) / 2);
@@ -658,8 +680,9 @@ export class OfficeBattle extends Component {
         overlay.fillColor = new Color(130, 255, 205, 255 * pulse);
         overlay.fill();
       }
+      // Keep the base and body at the same depth while recoil moves the sprite.
       entities.push({ art: towerBase, x, y, w: cell, h: cell });
-      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick, w: cell, h: cell,
+      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick, w: cell, h: cell, depthY: y,
         angle: -direction * 180 / Math.PI + idleSway, object: tower });
     }
     let speechCount = 0;
@@ -709,8 +732,7 @@ export class OfficeBattle extends Component {
       const x = centerX(effect.x), y = centerY(effect.y);
       const alpha = effect.left / effect.total;
       if (effect.type === 'down') {
-        const pose = 'death-0' + Math.min(3, 1 + Math.floor((effect.total - effect.left) / .09));
-        entities.push({ art: enemyArt(effect.enemyType) + pose, x, y: y + 12, w: 67, h: 62, anchor: 352 / 384,
+        entities.push({ art: enemyArt(effect.enemyType) + 'death-03', x, y: y + 12, w: 67, h: 62, anchor: 352 / 384,
           facing: effect.facing, alpha: Math.min(1, effect.left / .24) });
       } else if (effect.type === 'impact') {
         if (effect.art) transients.push({ art: effect.art, x, y, w: effect.size, h: effect.size, alpha });
@@ -743,6 +765,7 @@ export class OfficeBattle extends Component {
         this.drawBeam(overlay, effect, 1 - alpha, false, effect.glow, effect.level);
       } else if (effect.type === 'escape') {
         this.label(this.worldLabels, 'escape', '有空吗？ −1', goalX, goalY - 93, 16, red);
+        this.range(overlay, goalX, goalY - 32, .45 + .55 * (1 - alpha), new Color(243, 78, 57, 115 * alpha));
       }
     }
     const drag = this.active() ? this.drag : null;
@@ -779,7 +802,7 @@ export class OfficeBattle extends Component {
       overlay.lineWidth = 2;
       overlay.stroke();
     }
-    entities.sort((a, b) => a.y - b.y);
+    entities.sort((a, b) => (a.depthY ?? a.y) - (b.depthY ?? b.y));
     entities.push(...transients);
     for (const [index, entity] of entities.entries()) {
       const sprite = this.actorPool[index] ??= this.sprite(this.actors, 'Entity ' + index);
@@ -969,21 +992,26 @@ export class OfficeBattle extends Component {
     }
     const { phase, clock, lives, gold: balance, wave, nextWaveAt } = this.battle;
     const time = phase === 'clockout' || phase === 'won' ? '18:00' : '17:' + (55 + Math.min(4, Math.floor(clock / 36)));
-    this.box(this.controlsInk, 0, 0, width, 44, ink);
-    this.box(this.controlsInk, 0, top + boardHeight, width, height - top - boardHeight, ink);
-    this.label(this.textLayer, 'time', time, 200, 22, 23);
-    this.label(this.textLayer, 'wave', '第 ' + (wave + 1) + '/' + waves.length + ' 波', 331, 22, 23);
-    this.label(this.textLayer, 'wallet', String(balance), 490, 22, 23, gold);
+    const g = this.controlsInk;
+    const consoleBase = new Color(16, 42, 47);
+    const edge = new Color(70, 113, 106);
+    this.box(g, 0, 0, width, 44, consoleBase);
+    this.box(g, 0, 42, width, 2, edge);
+    for (const x of [153, 256, 397, 538]) this.box(g, x, 10, 1, 24, edge);
+    this.label(this.textLayer, 'time', time, 205, 22, 23);
+    this.label(this.textLayer, 'wave', '第 ' + (wave + 1) + '/' + waves.length + ' 波', 327, 22, 20);
+    this.label(this.textLayer, 'wallet', String(balance), 490, 22, 26, gold);
+
+    this.label(this.textLayer, 'defense', '工位防线', 777, 22, 16);
+    const loss = this.battle.effects.find(effect => effect.type === 'escape');
     for (let i = 0; i < rules.lives; i++) {
-      const sprite = this.textLayer.getChildByName('life-' + i)!.getComponent(Sprite)!;
-      sprite.color = new Color(255, 255, 255, i < lives ? 255 : 65);
+      const color = i < lives ? new Color(113, 217, 179) : new Color(54, 82, 85);
+      this.box(g, 817 + i * 30, 15, 24, 14, i === lives && loss ? new Color(239, 108, 87) : color);
     }
-    for (const { weapon, x } of inventory) {
-      const price = weapon.levels[0].cost;
-      this.box(this.controlsInk, x, 589, 175, 36, balance >= price ? cream : new Color(146, 151, 131), ink);
-      this.label(this.textLayer, 'inventory-' + x, weapon.name, x + 41, 607, 17, ink);
-      this.label(this.textLayer, 'price-' + x, String(price), x + 150, 607, 17, ink);
-    }
+
+    this.box(g, 0, top + boardHeight, width, height - top - boardHeight, consoleBase);
+    this.box(g, 0, top + boardHeight, width, 2, edge);
+    this.renderShelf(balance);
     if (phase === 'ready') this.button('开始防守', 1007, 5, 102, 34, () => { startWave(this.battle); });
     if (phase === 'running') {
       this.button(this.paused ? '继续' : '暂停', 1021, 5, 88, 34, () => { this.paused = !this.paused; });
@@ -991,7 +1019,7 @@ export class OfficeBattle extends Component {
         this.waveBanner(wave, clock);
       } else {
         const seconds = Math.max(1, Math.min(rules.waveBreak, Math.ceil(nextWaveAt - clock)));
-        this.button('下一波 ' + seconds + ' 秒', 680, 5, 127, 34, () => { startWave(this.battle); }, !this.paused);
+        this.button('下一波 ' + seconds + ' 秒', 564, 5, 127, 34, () => { startWave(this.battle); }, !this.paused);
       }
     }
     if (this.selected?.type === 'tower' && this.active()) {
@@ -1009,20 +1037,65 @@ export class OfficeBattle extends Component {
       if (next) this.objectAction('upgrade', next.cost, x + actionWidth + actionGap, y, balance >= next.cost,
         () => upgrade(this.battle, selected));
     }
-    if (phase === 'clockout')
-      this.button('18:00 · 打卡下班', 897, 407, 163, 37, () => clockOut(this.battle));
-    if (phase === 'won' || phase === 'lost') {
-      this.box(this.controlsInk, left, top, boardWidth, boardHeight, new Color(6, 25, 30, 214));
-      this.label(this.textLayer, 'result', phase === 'won' ? '滴！准时下班' : '滴！下班失败', 560, 261, 33);
-      this.label(this.textLayer, 'summary', '击倒 ' + this.battle.kills + ' · 漏过 ' + this.battle.escaped, 560, 306, 21);
-      this.button('再玩一局', 497, 336, 126, 39, () => {
-        this.battle = newBattle();
-        this.selected = null;
-        this.paused = false;
-        this.elapsed = 0;
-        this.visualTime = 0;
-      });
+    if (phase === 'won' || phase === 'lost') this.drawResult(phase === 'won');
+  }
+
+  private renderShelf(balance: number) {
+    const offsetX = width / 2 - shelf.x - shelf.w / 2 - this.shelfOffset;
+    const offsetY = shelf.y + shelf.h / 2 - height / 2;
+    this.shelfContent.setPosition(offsetX, offsetY, 0);
+    this.shelfInk.clear();
+    for (const { weapon, x } of inventory) {
+      const price = weapon.levels[0].cost;
+      const affordable = balance >= price;
+      const g = this.shelfInk;
+      const bottom = height / 2 - shelf.y - shelf.h;
+      g.roundRect(x - width / 2, bottom, shelf.cardWidth, shelf.h, 7);
+      g.fillColor = new Color(35, 71, 75);
+      g.fill();
+      g.roundRect(x - width / 2 + .5, bottom + .5, shelf.cardWidth - 1, shelf.h - 1, 7);
+      g.strokeColor = new Color(61, 99, 99);
+      g.lineWidth = 1;
+      g.stroke();
+      g.roundRect(x - width / 2 + 5, bottom + 4, 55, shelf.h - 8, 5);
+      g.fillColor = new Color(24, 56, 62);
+      g.fill();
+
+      const name = this.label(this.shelfContent, 'inventory-' + x, weapon.name, x + 76, 589, 15,
+        new Color(207, 220, 213));
+      const amount = this.label(this.shelfContent, 'price-' + x, String(price), x + 94, 610, 15,
+        affordable ? gold : new Color(136, 151, 148));
+      name.node.getComponent(UITransform)!.setAnchorPoint(0, .5);
+      amount.node.getComponent(UITransform)!.setAnchorPoint(0, .5);
     }
+  }
+
+  private goalScreenX() { return centerX(goal[0]) - 32; }
+  private goalScreenY() { return centerY(goal[1]) + 26; }
+
+  private drawResult(won: boolean) {
+    const age = won ? this.visualTime - this.clockOutStartedAt : 1;
+    const g = this.controlsInk;
+    const enter = Math.min(1, age / .42);
+    if (enter <= 0) return;
+    const ease = 1 - (1 - enter) ** 3;
+    this.box(g, left, top, boardWidth, boardHeight, new Color(6, 25, 30, 214 * ease));
+    const panelY = 224 + 22 * (1 - ease);
+    this.box(g, 350, panelY, 420, 181, new Color(18, 48, 53, 246 * ease),
+      new Color(249, 209, 119, 210 * ease));
+    const text = new Color(255, 246, 216, 255 * ease);
+    this.label(this.textLayer, 'result', won ? '滴！准时下班' : '滴！下班失败', 560, panelY + 37, 33, text);
+    this.label(this.textLayer, 'summary', '击倒 ' + this.battle.kills + ' · 漏过 ' + this.battle.escaped,
+      560, panelY + 82, 21, text);
+    if (enter < 1) return;
+    this.button('再玩一局', 497, panelY + 112, 126, 39, () => {
+      this.battle = newBattle();
+      this.selected = null;
+      this.paused = false;
+      this.elapsed = 0;
+      this.visualTime = 0;
+      this.clockOutStartedAt = 0;
+    });
   }
 
   private active() {
@@ -1055,17 +1128,42 @@ export class OfficeBattle extends Component {
     if (id === null) return;
     if (this.touchId !== null) return;
     this.touchId = id;
-    const item = inventory.find(({ x }) => this.contains(point, x, 589, 175, 36));
-    if (this.active() && item && this.battle.gold >= item.weapon.levels[0].cost) {
-      this.drag = point;
-      this.dragWeapon = item.weapon;
-      this.selected = null;
-      selectPriorityTarget(this.battle, null);
+    if (this.contains(point, shelf.x, shelf.y, shelf.w, shelf.h)) {
+      const item = inventory.find(({ x }) => this.contains(point, x - this.shelfOffset, shelf.y, shelf.cardWidth, shelf.h));
+      this.shelfGesture = { start: point, offset: this.shelfOffset, item, scrolling: false };
     }
   }
 
   private move(event: EventTouch) {
-    if (event.getID() === this.touchId && this.drag) this.drag = this.point(event);
+    this.movePointer(event.getID(), this.point(event));
+  }
+
+  private movePointer(id: number | null, point: Point) {
+    if (id === null || id !== this.touchId) return;
+    if (this.drag) {
+      this.drag = point;
+      return;
+    }
+    const gesture = this.shelfGesture;
+    if (!gesture) return;
+    const dx = point.x - gesture.start.x;
+    const dy = point.y - gesture.start.y;
+    if (gesture.scrolling || (Math.abs(dx) >= 9 && Math.abs(dx) > Math.abs(dy))) {
+      gesture.scrolling = true;
+      const desired = gesture.offset - dx;
+      const edge = Math.max(0, Math.min(shelfScrollMax, desired));
+      const overshoot = desired - edge;
+      this.shelfOffset = edge + overshoot / (3 + Math.abs(overshoot) / shelfOverscroll);
+      // With all cards visible, an edge pull can still turn into an upward deployment.
+      if (shelfScrollMax > 0 || dy > -12 || -dy < Math.abs(dx)) return;
+    }
+    const weapon = gesture.item?.weapon;
+    if (dy <= -9 && weapon && this.active() && this.battle.gold >= weapon.levels[0].cost) {
+      this.drag = point;
+      this.dragWeapon = weapon;
+      this.selected = null;
+      selectPriorityTarget(this.battle, null);
+    }
   }
 
   private end(event: EventTouch) {
@@ -1075,6 +1173,8 @@ export class OfficeBattle extends Component {
   private release(id: number | null, point: Point) {
     if (id === null || id !== this.touchId) return;
     const dragged = this.dragWeapon;
+    const fromShelf = this.shelfGesture !== null;
+    this.shelfGesture = null;
     this.drag = null;
     this.dragWeapon = null;
     this.touchId = null;
@@ -1083,6 +1183,7 @@ export class OfficeBattle extends Component {
       if (tile && this.active()) place(this.battle, tile.x, tile.y, dragged);
       return;
     }
+    if (fromShelf) return;
     const control = this.controls.find(c => this.contains(point, c.x, c.y, c.w, c.h));
     if (control) {
       control.action?.();
@@ -1110,7 +1211,7 @@ export class OfficeBattle extends Component {
   }
 
   private mouseMove(event: EventMouse) {
-    if (this.touchId === mouseId && this.drag) this.drag = this.point(event);
+    this.movePointer(mouseId, this.point(event));
   }
 
   private mouseUp(event: EventMouse) {
@@ -1120,12 +1221,14 @@ export class OfficeBattle extends Component {
   private cancel(event: EventTouch) {
     if (event.getID() !== this.touchId) return;
     this.touchId = null;
+    this.shelfGesture = null;
     this.drag = null;
     this.dragWeapon = null;
   }
 
   private hide() {
     this.touchId = null;
+    this.shelfGesture = null;
     this.drag = null;
     this.dragWeapon = null;
     if (this.battle.phase === 'running') this.paused = true;
