@@ -17,3 +17,7 @@
 首关内置两款 TTF 字体。中文使用 ZCOOL KuaiLe 字形，纯数字 HUD、倒计时和扣费价格使用 Nunito ExtraBold 字形。新增台词或界面文案后，用 fontTools 运行 `python cocos/subset_fonts.py <原始字体目录>` 更新子集。原始目录中的文件名为 `ZCOOLKuaiLe-Regular.ttf` 和 `Nunito-variable.ttf`（即上游的 `Nunito[wght].ttf`）。两款字体的 OFL 许可随资源存放。
 
 修改仓库根部的 `src/battle.mjs`、`src/level-one.mjs`、`src/enemy-dialogue.mjs` 或地图美术后，从仓库根运行 `python cocos/sync.py`。同步脚本需要 Pillow。工程已包含同步后的 JS 和 PNG，预览时可直接导入。
+
+## 新武器开发与验收
+
+新增或迭代武器按[武器建设与验收规范](../docs/standards/weapon-development.md)执行，并在[武器模板](../docs/templates/weapon-design-and-acceptance.md)中记录逐条 case。浏览器必须验证正常部署流程、三级攻击与数据、各敌人类型、暂停/恢复和重开等场景；H5 构建、微信开发者工具与真机的验收状态分别记录。当前参数允许是未平衡的临时值，但运行时结算必须与设计一致。
