@@ -1,0 +1,10 @@
+/library/
+/temp/
+/local/
+/build/
+/profiles/
+/native/engine/android/**/assets/
+/settings/v2/packages/cocos-service.json
+node_modules/
+/.vscode/
+/.idea/
