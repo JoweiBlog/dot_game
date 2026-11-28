@@ -59,6 +59,17 @@ const furniture = [
   ['cabinet-long', 9, 9, 3, 1],
   ['cabinet-long', 18, 9, 3, 1],
 ];
+const obstacleHealth = {
+  'plant-single': 24,
+  'planter-short': 36,
+  'planter-long': 48,
+  'cabinet-short': 36,
+  'cabinet-long': 48,
+  'desk-single': 48,
+  'desk-double': 72,
+  'meeting-round': 60,
+  'meeting-long': 72,
+};
 export function footprint(x, y, w, h) {
   return Array.from({ length: w * h }, (_, i) =>
     key(x + (i % w), y + Math.floor(i / w)),
@@ -78,7 +89,8 @@ function addFurniture(type, x, y, w, h) {
   const cells = footprint(x, y, w, h);
   if (cells.some((id) => layout.get(id) !== null))
     throw new Error('Invalid furniture placement');
-  const object = { id: `office-${x}-${y}`, type, x, y, w, h, cells };
+  const maxHp = obstacleHealth[type];
+  const object = { id: `office-${x}-${y}`, kind: 'obstacle', type, x, y, w, h, cells, maxHp };
   for (const id of cells) layout.set(id, object);
 }
 for (const item of furniture) addFurniture(...item);
@@ -89,5 +101,11 @@ for (const [id, tile] of layout) {
 
 // Each occupied cell points to the same object, so any cell selects the entire item.
 export function createLevelTiles() {
-  return new Map(layout);
+  const tiles = new Map(layout);
+  for (const tile of new Set(layout.values())) {
+    if (tile?.kind !== 'obstacle') continue;
+    const obstacle = { ...tile, hp: tile.maxHp };
+    for (const id of obstacle.cells) tiles.set(id, obstacle);
+  }
+  return tiles;
 }

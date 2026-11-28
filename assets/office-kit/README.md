@@ -4,5 +4,10 @@
 - `road/` 存放方向箭头及炭灰路毯源纹理。Cocos 使用由关卡路线烘焙的连续道路。
 - `props/` 存放入口和终点。`props-v4/` 存放绿植、花槽、会议桌和资料柜，`props-v5/` 存放单工位和双工位。
 - `hud/`、`enemies/`、`weapons/` 存放界面图标和战斗动画。
+- [背锅侠](enemies/blame-shifter/README.md)记录角色规则、帧规格和首版动画素材。
+- [订书机](weapons/stapler/README.md)记录三级武器设计、命中规则和素材规格。
+- [投影仪](weapons/projector/README.md)记录单路光束、定向摆放和受光素材。
+- [武器朝向与动画素材规范](../../docs/plans/weapon-art.md)记录俯视画布、旋转轴、发射挂点和待机动效。
+- [敌人受击表现规范](../../docs/plans/combat-hit-reactions.md)记录同帧命中、动作保护期与持续效果的展示规则。
 
 运行 `python -B cocos/sync.py` 将运行所需的素材同步到 Cocos。清洁玻璃源图在 `assets/office-v3/glass-clean.png`。首关设计参考保留在 `prototype/ui/`，包括构图原稿和编号网格。

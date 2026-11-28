@@ -1,8 +1,9 @@
 # 滴！下班
 
-横屏办公室塔防，使用 Cocos Creator 构建 H5 和微信小游戏。派人腾出空地、布置设备，守住自己的工位到打卡。
+横屏办公室塔防，使用 Cocos Creator 构建 H5 和微信小游戏。布置设备、击破障碍物，守住自己的工位到打卡。
 
 - [当前首关与双端执行计划](docs/plans/h5-mvp.md)
+- [武器索敌与障碍物](docs/plans/targeting-and-obstacles.md)
 - [素材来源和同步](assets/office-kit/README.md)
 
 ## 运行项目

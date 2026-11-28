@@ -14,18 +14,24 @@ for module in ("level-one", "battle", "enemy-dialogue"):
     (scripts / f"{module}.js").write_text(source.replace(".mjs'", ".js'"), encoding="utf-8")
 
 kit = repo / "assets/office-kit"
+stapler_frames = ("idle-open", "idle-dip", "fire-windup", "fire-release", "fire-recover")
+projector_frames = ("idle-open", "idle-glow", "charge", "fire")
 groups = {
     "carpet": ("weave-light-vertical", "weave-dark-horizontal"),
     "lighting": ("window-sunlight",),
     "props": ("entrance", "goal"),
+    "weapons": ("wood-base",),
     "road": ("arrow-n", "arrow-e", "arrow-s", "arrow-w"),
     "hud": ("action-remove", "action-upgrade", "alarm", "coin", "speech-body", "speech-tail"),
     "enemies/office-worker": (
-        "walk-01", "walk-02", "walk-03", "walk-04", "hit-01", "death-01", "death-02", "death-03",
+        "walk-01", "walk-02", "walk-03", "walk-04", "hit-01", "hit-light", "death-01", "death-02", "death-03",
     ),
-    "weapons/stapler": (
-        "idle-open", "idle-dip", "fire-windup", "fire-release", "fire-recover", "projectile-staple",
+    "enemies/blame-shifter": (
+        "walk-01", "walk-02", "walk-03", "walk-04", "hit-01", "hit-light", "death-01", "death-02", "death-03",
     ),
+    **{group: ("projectile-staple",) for group in ("weapons/stapler", "weapons/stapler/v2", "weapons/stapler/v3")},
+    **{f"{group}/topdown": stapler_frames for group in ("weapons/stapler", "weapons/stapler/v2", "weapons/stapler/v3")},
+    **{f"weapons/projector/v{level}/topdown": projector_frames for level in range(1, 4)},
 }
 for group, names in groups.items():
     target = art / group

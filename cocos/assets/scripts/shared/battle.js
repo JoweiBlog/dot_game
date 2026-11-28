@@ -1,6 +1,8 @@
 import {
   paths,
   lengths,
+  cols,
+  rows,
   goal,
   key,
   footprint,
@@ -8,10 +10,22 @@ import {
 } from './level-one.js';
 import { createDialogue, updateDialogue } from './enemy-dialogue.js';
 
+const staplerArt = 'weapons/stapler';
 export const levels = [
-  { cost: 40, damage: 12, range: 2.6 },
-  { cost: 45, damage: 18, range: 2.9 },
-  { cost: 75, damage: 27, range: 3.3 },
+  {
+    cost: 40, damage: 12, range: 2.6, art: staplerArt,
+    projectile: { speed: 16, size: 19, muzzle: 0.38 },
+  },
+  {
+    cost: 45, damage: 18, range: 2.9, art: staplerArt + '/v2',
+    projectile: { speed: 15, size: 23, muzzle: 0.43 },
+    impact: { impactSize: 36, impactDuration: 0.24 },
+  },
+  {
+    cost: 75, damage: 27, range: 3.3, art: staplerArt + '/v3',
+    projectile: { speed: 24, size: 19, muzzle: 0.42 },
+    impact: { impactSize: 31, impactDuration: 0.14 },
+  },
 ];
 export const weapons = {
   stapler: {
@@ -21,6 +35,38 @@ export const weapons = {
     h: 1,
     levels,
     cooldown: 0.55,
+    hitFeedback: {
+      reactionFrames: ['hit-01'],
+      reactionDuration: 0.18,
+      impactArt: 'hud/impact',
+      impactDuration: 0.22,
+      impactSize: 28,
+    },
+  },
+  projector: {
+    name: '投影仪',
+    w: 1,
+    h: 1,
+    beam: { width: 0.8, windup: 0.35 },
+    levels: [
+      { cost: 60, damage: 12, range: 4, cycle: 1.6, art: 'weapons/projector/v1', muzzle: 0.38, glow: 145 },
+      { cost: 55, damage: 17, range: 4.5, cycle: 1.5, art: 'weapons/projector/v2', muzzle: 0.4, glow: 180 },
+      { cost: 85, damage: 23, range: 5, cycle: 1.4, art: 'weapons/projector/v3', muzzle: 0.41, glow: 220 },
+    ],
+    hitFeedback: {
+      reactionFrames: ['hit-light'],
+      reactionDuration: 0.20,
+      impactArt: null,
+      impactDuration: 0.18,
+      impactSize: 26,
+    },
+  },
+};
+export const enemyTypes = {
+  'blame-shifter': {
+    hp: 151,
+    speed: 0.75,
+    reward: 22,
   },
 };
 export const waves = [
@@ -39,6 +85,7 @@ export const waves = [
     hp: 115,
     speed: 0.75,
     reward: 18,
+    roster: { 2: 'blame-shifter' },
   },
   {
     title: '最后一批同事',
@@ -52,21 +99,24 @@ export const waves = [
 export const rules = {
   gold: 100,
   lives: 5,
-  clearCost: 8,
-  clearTime: 2,
   waveBreak: 8,
   waveWarning: 2,
+  hitReactionProtection: 1,
   enemies: waves.reduce((sum, w) => sum + w.count, 0),
 };
 
 export function newBattle() {
+  const tiles = createLevelTiles();
   return {
-    tiles: createLevelTiles(),
+    tiles,
+    obstacles: [...new Set(tiles.values())].filter(tile => tile?.kind === 'obstacle'),
     gold: rules.gold,
     lives: rules.lives,
     enemies: [],
     towers: [],
     effects: [],
+    projectiles: [],
+    priorityTarget: null,
     phase: 'ready',
     clock: 0,
     wave: 0,
@@ -76,10 +126,10 @@ export function newBattle() {
     spawned: 0,
     kills: 0,
     escaped: 0,
-    job: null,
   };
 }
 const active = (b) => b.phase === 'ready' || b.phase === 'running';
+/** @param {(typeof weapons)[keyof typeof weapons]} [weapon] */
 export function canPlace(b, x, y, weapon = weapons.stapler) {
   return (
     active(b) &&
@@ -89,6 +139,7 @@ export function canPlace(b, x, y, weapon = weapons.stapler) {
     )
   );
 }
+/** @param {(typeof weapons)[keyof typeof weapons]} [weapon] */
 export function place(b, x, y, weapon = weapons.stapler) {
   if (!canPlace(b, x, y, weapon)) return false;
   b.gold -= weapon.levels[0].cost;
@@ -100,9 +151,12 @@ export function place(b, x, y, weapon = weapons.stapler) {
     w,
     h,
     weapon,
+    aimX: 1,
+    aimY: 0,
     level: 0,
     cooldown: 0,
     fire: 0,
+    flash: 0,
     target: null,
     cells: footprint(x, y, w, h),
   };
@@ -116,34 +170,34 @@ export function upgrade(b, tower) {
     !active(b) ||
     !next ||
     b.gold < next.cost ||
-    !b.towers.includes(tower) ||
-    b.job?.object === tower
+    !b.towers.includes(tower)
   )
     return false;
   b.gold -= next.cost;
   tower.level++;
   return true;
 }
-export function removalCost(object) {
-  return object.cells.length * rules.clearCost;
+export function removalRefund(tower) {
+  const invested = tower.weapon.levels
+    .slice(0, tower.level + 1)
+    .reduce((gold, level) => gold + level.cost, 0);
+  return Math.floor(invested / 2);
 }
 
 export function canRemove(b, object) {
   return (
     active(b) &&
-    Boolean(object?.cells) &&
-    !b.job &&
-    b.gold >= removalCost(object) &&
+    object?.type === 'tower' &&
+    b.towers.includes(object) &&
     object.cells.every((id) => b.tiles.get(id) === object)
   );
 }
 
 export function clear(b, object) {
   if (!canRemove(b, object)) return false;
-  // Leave every cell occupied until the job finishes. This also blocks rebuilding mid-job.
-  b.gold -= removalCost(object);
-  const total = object.cells.length * rules.clearTime;
-  b.job = { object, total, left: total };
+  for (const id of object.cells) b.tiles.set(id, 'free');
+  b.towers = b.towers.filter(tower => tower !== object);
+  b.gold += removalRefund(object);
   return true;
 }
 export function clockOut(b) {
@@ -184,25 +238,256 @@ function advance(enemy, dt) {
   }
   enemy.remaining = 0;
 }
+function isAlive(target) {
+  return target?.hp > 0 && (target.kind === 'obstacle' || target.remaining > 0);
+}
+
+export function targetCenter(target) {
+  return target.kind === 'obstacle'
+    ? { x: target.x + (target.w - 1) / 2, y: target.y + (target.h - 1) / 2 }
+    : { x: target.x, y: target.y };
+}
+
+function inRange(target, x, y, range) {
+  if (!isAlive(target)) return false;
+  const point = targetCenter(target);
+  return Math.hypot(x - point.x, y - point.y) <= range + 1e-8;
+}
+
+export function selectPriorityTarget(b, target) {
+  if (!active(b)) return false;
+  if (!target || target === b.priorityTarget) {
+    b.priorityTarget = null;
+    return true;
+  }
+  const targets = target.kind === 'obstacle' ? b.obstacles : b.enemies;
+  if (!targets.includes(target) || !isAlive(target)) return false;
+  b.priorityTarget = target;
+  return true;
+}
+
+function findTarget(b, x, y, range) {
+  if (inRange(b.priorityTarget, x, y, range)) return b.priorityTarget;
+  let target = null;
+  for (const enemy of b.enemies) {
+    if (inRange(enemy, x, y, range) && (!target || enemy.remaining < target.remaining))
+      target = enemy;
+  }
+  return target;
+}
+
+function distanceToMapEdge(x, y, dx, dy) {
+  // Integer coordinates are cell centers.
+  const untilXEdge = dx === 0 ? Infinity : ((dx > 0 ? cols - 0.5 : -0.5) - x) / dx;
+  const untilYEdge = dy === 0 ? Infinity : ((dy > 0 ? rows - 0.5 : -0.5) - y) / dy;
+  return Math.min(untilXEdge, untilYEdge);
+}
+
+function boxImpact(shot, dx, dy, obstacle) {
+  const left = obstacle.x - 0.5, top = obstacle.y - 0.5;
+  let enter = 0, exit = 1;
+  for (const [position, delta, lower, upper] of [
+    [shot.x, dx, left, left + obstacle.w],
+    [shot.y, dy, top, top + obstacle.h],
+  ]) {
+    if (delta === 0) {
+      if (position < lower || position > upper) return Infinity;
+      continue;
+    }
+    const a = (lower - position) / delta, b = (upper - position) / delta;
+    enter = Math.max(enter, Math.min(a, b));
+    exit = Math.min(exit, Math.max(a, b));
+    if (enter > exit) return Infinity;
+  }
+  return enter;
+}
+
+function enemyImpact(shot, dx, dy, enemy) {
+  // Sweep relative to enemy movement so units can enter or leave the path between ticks.
+  const x = shot.x - enemy.previousX, y = shot.y - enemy.previousY;
+  const relativeX = dx - (enemy.x - enemy.previousX);
+  const relativeY = dy - (enemy.y - enemy.previousY);
+  const radius = 0.3;
+  const c = x * x + y * y - radius * radius;
+  if (c <= 0) return 0;
+  const a = relativeX * relativeX + relativeY * relativeY;
+  const b = x * relativeX + y * relativeY;
+  const discriminant = b * b - a * c;
+  if (a === 0 || b >= 0 || discriminant < 0) return Infinity;
+  return (-b - Math.sqrt(discriminant)) / a;
+}
+
+function advanceProjectiles(b, dt, reactions) {
+  b.projectiles = b.projectiles.filter((shot) => {
+    const travel = shot.speed * dt;
+    if (travel <= 0) return true;
+    const dx = shot.dx * travel, dy = shot.dy * travel;
+    const edge = distanceToMapEdge(shot.x, shot.y, shot.dx, shot.dy);
+    let impactAt = Math.min(1, edge / travel);
+    let target = null;
+    for (const obstacle of b.obstacles) {
+      const time = boxImpact(shot, dx, dy, obstacle);
+      if (time <= impactAt) {
+        target = obstacle;
+        impactAt = time;
+      }
+    }
+    for (const enemy of b.enemies) {
+      if (!isAlive(enemy)) continue;
+      const time = enemyImpact(shot, dx, dy, enemy);
+      if (time < impactAt || (!target && time === impactAt)) {
+        target = enemy;
+        impactAt = time;
+      }
+    }
+    if (target) {
+      hitEnemy(b, target, shot, shot.x + dx * impactAt, shot.y + dy * impactAt, reactions);
+      return false;
+    }
+    if (edge <= travel) return false;
+    shot.x += dx;
+    shot.y += dy;
+    return true;
+  });
+}
+
+function hitEnemy(b, target, { weapon, damage, hitFeedback }, x, y, reactions) {
+  target.hp = Math.max(0, target.hp - damage);
+  b.effects.push({
+    type: 'impact',
+    art: hitFeedback.impactArt,
+    size: hitFeedback.impactSize,
+    x,
+    y,
+    left: hitFeedback.impactDuration,
+    total: hitFeedback.impactDuration,
+  });
+  if (target.kind === 'obstacle') {
+    if (target.hp === 0) {
+      for (const id of target.cells) b.tiles.set(id, 'free');
+      b.obstacles = b.obstacles.filter(obstacle => obstacle !== target);
+    }
+  } else if (!target.hp) {
+    b.kills++;
+    b.gold += target.stats.reward;
+    b.effects.push({
+      type: 'down',
+      enemyType: target.type,
+      x: target.x,
+      y: target.y,
+      left: 0.55,
+      total: 0.55,
+      facing: target.facing,
+    });
+  } else if (target.hit <= 0 && b.clock + 1e-8 >= target.reactionReadyAt && hitFeedback.reactionDuration > 0) {
+    let candidate = reactions.get(target);
+    if (!candidate || damage > candidate.damage) {
+      candidate = { damage, byWeapon: new Map() };
+      reactions.set(target, candidate);
+    }
+    if (damage === candidate.damage && !candidate.byWeapon.has(weapon))
+      candidate.byWeapon.set(weapon, hitFeedback);
+  }
+}
+
+function playHitReactions(b, reactions) {
+  for (const [enemy, { byWeapon }] of reactions) {
+    if (enemy.hp <= 0) continue;
+    const choices = [...byWeapon.values()];
+    const index = choices.length === 1 ? 0 : Math.floor(Math.random() * choices.length);
+    enemy.hitFeedback = choices[index];
+    enemy.hit = enemy.hitFeedback.reactionDuration;
+    enemy.reactionReadyAt = b.clock + rules.hitReactionProtection;
+  }
+}
+
+export function beamArea(tower) {
+  const { weapon, level, aimX: dx, aimY: dy } = tower;
+  const { width } = weapon.beam;
+  const { muzzle } = weapon.levels[level];
+  const x = tower.x + (weapon.w - 1) / 2 + dx * muzzle;
+  const y = tower.y + (weapon.h - 1) / 2 + dy * muzzle;
+  return { x, y, dx, dy, width, length: distanceToMapEdge(x, y, dx, dy) };
+}
+
+function aimAt(tower, target, x, y) {
+  const point = targetCenter(target);
+  const dx = point.x - x, dy = point.y - y;
+  const distance = Math.hypot(dx, dy);
+  if (distance > 0) {
+    tower.aimX = dx / distance;
+    tower.aimY = dy / distance;
+  }
+  return distance;
+}
+
+function insideBeam(enemy, beam) {
+  const x = enemy.x - beam.x, y = enemy.y - beam.y;
+  const forward = x * beam.dx + y * beam.dy;
+  return enemy.hp > 0 && enemy.remaining > 0 && forward >= 0 && forward <= beam.length &&
+    Math.abs(x * beam.dy - y * beam.dx) <= beam.width / 2;
+}
+
+function obstacleIntersectsBeam(obstacle, beam) {
+  const point = targetCenter(obstacle);
+  const halfLength = beam.length / 2, halfWidth = beam.width / 2;
+  const dx = Math.abs(beam.dx), dy = Math.abs(beam.dy);
+  const x = point.x - (beam.x + beam.dx * halfLength);
+  const y = point.y - (beam.y + beam.dy * halfLength);
+  const halfW = obstacle.w / 2, halfH = obstacle.h / 2;
+  return obstacle.hp > 0 &&
+    Math.abs(x) <= halfW + dx * halfLength + dy * halfWidth &&
+    Math.abs(y) <= halfH + dy * halfLength + dx * halfWidth &&
+    Math.abs(x * beam.dx + y * beam.dy) <= halfLength + dx * halfW + dy * halfH &&
+    Math.abs(x * beam.dy - y * beam.dx) <= halfWidth + dy * halfW + dx * halfH;
+}
+
+function tickBeam(b, tower, tier, dt, reactions) {
+  tower.cooldown = Math.max(0, tower.cooldown - dt);
+  tower.flash = Math.max(0, tower.flash - dt);
+  if (!tower.fire && tower.cooldown > 0) return;
+  if (!tower.fire) {
+    const x = tower.x + (tower.w - 1) / 2, y = tower.y + (tower.h - 1) / 2;
+    const target = findTarget(b, x, y, tier.range);
+    if (target) {
+      aimAt(tower, target, x, y);
+      tower.fire = tower.weapon.beam.windup;
+      tower.cooldown = tier.cycle;
+    }
+    return;
+  }
+  tower.fire = Math.max(0, tower.fire - dt);
+  if (tower.fire > 1e-8) return;
+  tower.fire = 0;
+  tower.flash = 0.12;
+  const beam = beamArea(tower);
+  b.effects.push({ type: 'beam', ...beam, glow: tier.glow, left: tower.flash, total: tower.flash });
+  const attack = { weapon: tower.weapon, damage: tier.damage, hitFeedback: tower.weapon.hitFeedback };
+  for (const enemy of b.enemies) {
+    if (insideBeam(enemy, beam))
+      hitEnemy(b, enemy, attack, enemy.x, enemy.y - 0.26, reactions);
+  }
+  for (const obstacle of b.obstacles) {
+    if (!obstacleIntersectsBeam(obstacle, beam)) continue;
+    const point = targetCenter(obstacle);
+    hitEnemy(b, obstacle, attack, point.x, point.y, reactions);
+  }
+}
+
 export function tick(b, dt) {
   b.effects = b.effects.filter((effect) => (effect.left -= dt) > 0);
   if (!active(b)) return;
-  if (b.job && (b.job.left -= dt) <= 0) {
-    for (const id of b.job.object.cells) b.tiles.set(id, 'free');
-    b.towers = b.towers.filter((t) => t !== b.job.object);
-    b.job = null;
-  }
   if (b.phase !== 'running') return;
   b.clock += dt;
-  if (b.nextWaveAt !== null) {
-    if (b.clock + 1e-8 >= b.nextWaveAt) startWave(b);
-    return;
-  }
-  const stats = waves[b.wave];
-  while (b.waveSpawned < stats.count &&
-         b.clock - b.waveStartedAt + 1e-8 >= rules.waveWarning + b.waveSpawned * stats.interval) {
+  if (b.nextWaveAt !== null && b.clock + 1e-8 >= b.nextWaveAt) startWave(b);
+  const wave = waves[b.wave];
+  while (b.nextWaveAt === null && b.waveSpawned < wave.count &&
+         b.clock - b.waveStartedAt + 1e-8 >= rules.waveWarning + b.waveSpawned * wave.interval) {
     const route = b.waveSpawned % paths.length;
+    const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
+    const stats = enemyTypes[type] ?? wave;
     b.enemies.push({
+      type,
       route,
       x: paths[route][0][0],
       y: paths[route][0][1],
@@ -212,71 +497,63 @@ export function tick(b, dt) {
       distance: 0,
       remaining: Infinity,
       hit: 0,
-      speech: createDialogue('office-worker', b.spawned, b.clock),
+      hitFeedback: null,
+      reactionReadyAt: 0,
+      speech: createDialogue(type, b.spawned, b.clock),
     });
     b.waveSpawned++;
     b.spawned++;
   }
   for (const e of b.enemies) {
     e.hit = Math.max(0, e.hit - dt);
+    e.previousX = e.x;
+    e.previousY = e.y;
     advance(e, dt);
   }
+  const reactions = new Map();
+  advanceProjectiles(b, dt, reactions);
   for (const t of b.towers) {
-    if (b.job?.object === t) continue;
-    const { damage, range } = t.weapon.levels[t.level];
-    const x = t.x + (t.w - 1) / 2,
-      y = t.y + (t.h - 1) / 2;
+    const tier = t.weapon.levels[t.level];
+    if (t.weapon.beam) {
+      tickBeam(b, t, tier, dt, reactions);
+      continue;
+    }
+    const { damage, range } = tier;
+    const x = t.x + (t.w - 1) / 2, y = t.y + (t.h - 1) / 2;
     t.fire = Math.max(0, t.fire - dt);
     t.cooldown -= dt;
     if (!t.target) {
       if (t.cooldown > 0) continue;
-      for (const e of b.enemies) {
-        if (e.hp <= 0 || e.remaining <= 0 || Math.hypot(x - e.x, y - e.y) > range) continue;
-        if (!t.target || e.remaining < t.target.remaining) t.target = e;
+      t.target = findTarget(b, x, y, range);
+      if (t.target) {
+        aimAt(t, t.target, x, y);
+        t.fire = 0.23;
       }
-      if (t.target) t.fire = 0.23;
       continue;
     }
     if (t.fire > 0.15) continue;
-    const target = t.target;
+    const target = inRange(b.priorityTarget, x, y, range) ? b.priorityTarget
+      : inRange(t.target, x, y, range) ? t.target : findTarget(b, x, y, range);
     t.target = null;
-    if (target.hp <= 0 || target.remaining <= 0 || Math.hypot(x - target.x, y - target.y) > range) {
+    if (!target) {
       t.fire = 0;
       continue;
     }
-    target.hp = Math.max(0, target.hp - damage);
-    target.hit = 0.18;
     t.cooldown = t.weapon.cooldown - 0.08;
     t.fire = 0.15;
-    b.effects.push({
-      type: 'shot',
-      x,
-      y,
-      toX: target.x,
-      toY: target.y,
-      left: 0.14,
-      total: 0.14,
+    const { speed, size, muzzle } = tier.projectile ?? levels[0].projectile;
+    const distance = aimAt(t, target, x, y);
+    const offset = Math.min(muzzle, distance / 2);
+    b.projectiles.push({
+      weapon: t.weapon, damage, speed, size,
+      dx: t.aimX, dy: t.aimY,
+      art: (tier.art ?? staplerArt) + '/projectile-staple',
+      x: x + t.aimX * offset, y: y + t.aimY * offset,
+      angle: -Math.atan2(t.aimY, t.aimX) * 180 / Math.PI,
+      hitFeedback: { ...(t.weapon.hitFeedback ?? weapons.stapler.hitFeedback), ...tier.impact },
     });
-    b.effects.push({
-      type: 'impact',
-      x: target.x,
-      y: target.y,
-      left: 0.22,
-      total: 0.22,
-    });
-    if (!target.hp) {
-      b.kills++;
-      b.gold += target.stats.reward;
-      b.effects.push({
-        type: 'down',
-        x: target.x,
-        y: target.y,
-        left: 0.55,
-        total: 0.55,
-        facing: target.facing,
-      });
-    }
   }
+  playHitReactions(b, reactions);
   b.enemies = b.enemies.filter((e) => {
     if (!e.hp) return false;
     if (e.remaining > 0) return true;
@@ -292,9 +569,16 @@ export function tick(b, dt) {
     return false;
   });
   for (const enemy of b.enemies) updateDialogue(enemy, b.clock);
-  if (!b.lives) b.phase = 'lost';
-  else if (b.waveSpawned === stats.count && !b.enemies.length) {
-    if (b.wave + 1 === waves.length) b.phase = 'clockout';
+  if (!isAlive(b.priorityTarget)) b.priorityTarget = null;
+  if (!b.lives) {
+    b.phase = 'lost';
+    b.projectiles.length = 0;
+  }
+  else if (b.nextWaveAt === null && b.waveSpawned === wave.count && !b.enemies.length) {
+    if (b.wave + 1 === waves.length) {
+      b.phase = 'clockout';
+      b.projectiles.length = 0;
+    }
     else b.nextWaveAt = b.clock + rules.waveBreak;
   }
 }
