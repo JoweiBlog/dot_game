@@ -61,6 +61,20 @@ export const weapons = {
       impactSize: 26,
     },
   },
+  paperclip: {
+    name: '回形针弹射器',
+    w: 1, h: 1,
+    chain: { interval: .06, decay: .75 },
+    levels: [
+      { cost: 80, damage: 16, range: 2.8, bounceRange: 1.35, hits: 3, cycle: 1.1, muzzle: .44, muzzleY: .05, art: 'weapons/paperclip/v1' },
+      { cost: 70, damage: 21, range: 3.1, bounceRange: 1.6, hits: 4, cycle: 1.0, muzzle: .44, muzzleY: .06, art: 'weapons/paperclip/v2' },
+      { cost: 100, damage: 27, range: 3.4, bounceRange: 1.85, hits: 5, cycle: .9, muzzle: .44, muzzleY: .06, art: 'weapons/paperclip/v3' },
+    ],
+    hitFeedback: {
+      reactionFrames: ['hit-light'], reactionDuration: .20,
+      impactArt: null, impactDuration: .16, impactSize: 25,
+    },
+  },
   stampCannon: {
     name: '公章炮',
     w: 1,
@@ -167,6 +181,7 @@ export function newBattle() {
     effects: [],
     projectiles: [],
     stampShells: [],
+    paperclipChains: [],
     coffeeStains: [],
     coffeeHitTimes: new WeakMap(),
     priorityTarget: null,
@@ -674,6 +689,71 @@ function tickShredder(b, tower, tier, dt, reactions) {
   }
 }
 
+// Each jump chooses its target when it happens, using the previous impact as its origin.
+function paperclipHit(b, chain, target, reactions, age = 0) {
+  const point = aimPoint(target, chain.x, chain.y);
+  const hop = chain.visited.size;
+  const hold = .08 + hop * .025;
+  const total = hold + .28 + hop * .035;
+  if (total > age) b.effects.push({
+    type: 'paperclip-arc', x: chain.x, y: chain.y,
+    toX: point.x, toY: point.y, hop, level: chain.level,
+    seed: b.clock * 7 + chain.x * 3 + chain.y, hold,
+    fromLift: chain.lift, toLift: target.kind === 'obstacle' ? 0 : .26,
+    left: total - age, total,
+  });
+  hitEnemy(b, target, chain, point.x, point.y - (target.kind === 'obstacle' ? 0 : .26), reactions);
+  chain.visited.add(target);
+  chain.x = point.x;
+  chain.y = point.y;
+  chain.lift = target.kind === 'obstacle' ? 0 : .26;
+  chain.damage *= chain.weapon.chain.decay;
+  chain.remaining--;
+}
+
+function tickPaperclip(b, tower, tier, dt, reactions) {
+  tower.cooldown = Math.max(0, tower.cooldown - dt);
+  tower.flash = Math.max(0, tower.flash - dt);
+  if (tower.cooldown > 0) return;
+  const { weapon, x, y } = tower;
+  const target = findTarget(b, x, y, tier.range);
+  if (!target) return;
+  aimAt(tower, target, x, y);
+  tower.cooldown = tier.cycle;
+  tower.flash = .14;
+  const chain = {
+    x: x + tower.aimX * tier.muzzle - tower.aimY * tier.muzzleY,
+    y: y + tower.aimY * tier.muzzle + tower.aimX * tier.muzzleY, lift: 0,
+    weapon, damage: tier.damage, hitFeedback: weapon.hitFeedback,
+    level: tower.level, radius: tier.bounceRange, remaining: tier.hits,
+    visited: new Set(), wait: weapon.chain.interval,
+  };
+  paperclipHit(b, chain, target, reactions);
+  // Obstacles accept a direct shot, but never start or receive a bounce.
+  if (target.kind !== 'obstacle') b.paperclipChains.push(chain);
+}
+
+function advancePaperclipChains(b, dt, reactions) {
+  b.paperclipChains = b.paperclipChains.filter(chain => {
+    chain.wait -= dt;
+    while (chain.remaining > 0 && chain.wait <= 1e-8) {
+      let nearest = null, nearestDistance = Infinity;
+      for (const enemy of b.enemies) {
+        if (!isAlive(enemy) || chain.visited.has(enemy)) continue;
+        const distance = Math.hypot(enemy.x - chain.x, enemy.y - chain.y);
+        if (distance <= chain.radius + 1e-8 && distance < nearestDistance) {
+          nearest = enemy;
+          nearestDistance = distance;
+        }
+      }
+      if (!nearest) return false;
+      paperclipHit(b, chain, nearest, reactions, Math.max(0, -chain.wait));
+      chain.wait += chain.weapon.chain.interval;
+    }
+    return chain.remaining > 0;
+  });
+}
+
 function tickStampCannon(b, tower, tier, dt) {
   const { weapon, x, y } = tower;
   tower.cooldown = Math.max(0, tower.cooldown - dt);
@@ -757,11 +837,16 @@ export function tick(b, dt) {
   const reactions = new Map();
   advanceProjectiles(b, dt, reactions);
   advanceStampShells(b, dt, reactions);
+  advancePaperclipChains(b, dt, reactions);
   tickCoffeeStains(b);
   for (const t of b.towers) {
     const tier = t.weapon.levels[t.level];
     if (t.weapon.beam) {
       tickBeam(b, t, tier, dt, reactions);
+      continue;
+    }
+    if (t.weapon.chain) {
+      tickPaperclip(b, t, tier, dt, reactions);
       continue;
     }
     if (t.weapon.stamp) {
@@ -832,6 +917,7 @@ export function tick(b, dt) {
     b.phase = 'lost';
     b.projectiles.length = 0;
     b.stampShells.length = 0;
+    b.paperclipChains.length = 0;
     b.coffeeStains.length = 0;
   }
   else if (b.nextWaveAt === null && b.waveSpawned === wave.count && !b.enemies.length) {
@@ -839,6 +925,7 @@ export function tick(b, dt) {
       b.phase = 'clockout';
       b.projectiles.length = 0;
       b.stampShells.length = 0;
+      b.paperclipChains.length = 0;
       b.coffeeStains.length = 0;
     }
     else b.nextWaveAt = b.clock + rules.waveBreak;

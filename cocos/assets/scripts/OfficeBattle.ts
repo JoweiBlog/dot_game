@@ -18,9 +18,9 @@ const top = 90;
 const boardWidth = cols * cell;
 const boardHeight = rows * cell;
 const step = 1 / 60;
-const shelf = { x: 24, y: 577, w: 1072, h: 45, cardWidth: 160, pitch: 172 };
+const shelf = { x: 24, y: 577, w: 1072, h: 45, cardWidth: 172, pitch: 184 };
 const shelfWeapons = [
-  weapons.stapler, weapons.projector, weapons.coffeeMachine, weapons.shredder, weapons.stampCannon,
+  weapons.stapler, weapons.projector, weapons.coffeeMachine, weapons.shredder, weapons.stampCannon, weapons.paperclip,
 ];
 const shelfContentWidth = (shelfWeapons.length - 1) * shelf.pitch + shelf.cardWidth;
 const shelfInset = Math.max(0, (shelf.w - shelfContentWidth) / 2);
@@ -72,10 +72,10 @@ const assets = new Set([
 for (const { weapon } of inventory) {
   const { hitFeedback, levels } = weapon;
   for (const level of levels) {
-    const poses = ('coffee' in weapon || 'paper' in weapon || 'stamp' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
+    const poses = ('coffee' in weapon || 'paper' in weapon || 'stamp' in weapon || 'chain' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
     for (const pose of poses)
       assets.add(towerArt(level.art, pose));
-    if (!('beam' in weapon) && !('coffee' in weapon) && !('paper' in weapon) && !('stamp' in weapon)) assets.add(level.art + '/projectile-staple');
+    if (!('beam' in weapon) && !('coffee' in weapon) && !('paper' in weapon) && !('stamp' in weapon) && !('chain' in weapon)) assets.add(level.art + '/projectile-staple');
   }
   if (hitFeedback.impactArt) assets.add(hitFeedback.impactArt);
   for (const pose of hitFeedback.reactionFrames) {
@@ -474,6 +474,47 @@ export class OfficeBattle extends Component {
     }
   }
 
+  private drawPaperclipArc(g: Graphics, effect: any) {
+    const age = effect.total - effect.left;
+    const alpha = Math.max(0, 1 - Math.max(0, age - effect.hold) / (effect.total - effect.hold));
+    const x = centerX(effect.x) - width / 2;
+    const y = height / 2 - centerY(effect.y) + effect.fromLift * cell;
+    const toX = centerX(effect.toX) - width / 2;
+    const toY = height / 2 - centerY(effect.toY) + effect.toLift * cell;
+    const dx = toX - x, dy = toY - y, length = Math.hypot(dx, dy);
+    const nx = -dy / (length || 1), ny = dx / (length || 1);
+    const points = [{ x, y }];
+    for (let i = 1; i < 10; i++) {
+      const t = i / 10;
+      const bend = Math.sin(t * Math.PI) * (Math.min(18, length * .22) * (effect.hop % 2 ? -1 : 1)
+        + Math.sin(t * Math.PI * 5 + effect.seed) * 7);
+      points.push({ x: x + dx * t + nx * bend, y: y + dy * t + ny * bend });
+    }
+    points.push({ x: toX, y: toY });
+    // Stable curved geometry, wide cyan halo and a bright white core; no per-frame jitter.
+    for (const [lineWidth, color] of [
+      [10 + effect.level, new Color(35, 170, 255, 48 * alpha)],
+      [4 + effect.level * .3, new Color(75, 225, 255, 205 * alpha)],
+      [1.6, new Color(245, 255, 255, 255 * alpha)],
+    ] as [number, Color][]) {
+      g.lineWidth = lineWidth;
+      g.strokeColor = color;
+      g.moveTo(x, y);
+      for (let i = 1; i < points.length - 1; i++) {
+        const a = points[i], b = points[i + 1];
+        g.quadraticCurveTo(a.x, a.y, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      }
+      g.lineTo(toX, toY);
+      g.stroke();
+    }
+    const flash = Math.max(0, 1 - age / .14);
+    if (flash > 0) {
+      g.circle(toX, toY, 4 + flash * 5);
+      g.fillColor = new Color(220, 255, 255, 240 * flash);
+      g.fill();
+    }
+  }
+
   private drawStampBlast(ground: Graphics, overlay: Graphics, x: number, y: number,
     radius: number, level: number, age: number) {
     const cx = x - width / 2, cy = height / 2 - y;
@@ -653,7 +694,7 @@ export class OfficeBattle extends Component {
       const dip = idle >= .82 && idle < 1.04;
       let pose = tower.fire > .15 ? 'fire-windup' : tower.fire > .1 ? 'fire-release'
         : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
-      if (tower.weapon.paper || tower.weapon.stamp) pose = 'idle-open';
+      if (tower.weapon.paper || tower.weapon.stamp || tower.weapon.chain) pose = 'idle-open';
       if (tower.weapon.coffee) {
         pose = 'idle-open';
         const pressure = tower.fire > 0 ? 1 - tower.fire / tower.weapon.coffee.windup : 0;
@@ -669,7 +710,8 @@ export class OfficeBattle extends Component {
       const art = towerArt(tower.weapon.levels[tower.level].art, pose);
       let idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
       const direction = Math.atan2(tower.aimY, tower.aimX);
-      const kick = tower.weapon.stamp ? tower.flash / .18 * 7 : tower.weapon.paper ? tower.flash / .16 * 4 : 0;
+      const kick = tower.weapon.chain ? tower.flash / .14 * 4 : tower.weapon.stamp ? tower.flash / .18 * 7 : tower.weapon.paper ? tower.flash / .16 * 4 : 0;
+      if (tower.weapon.chain) idleSway = Math.sin(time * 4) * 1.2;
       if (tower.weapon.stamp) idleSway = Math.sin(time * 3) * 1.3;
       if (tower.weapon.paper) {
         idleSway = tower.fire ? Math.sin(time * 75) * 3 : Math.sin(time * 4) * 1.5;
@@ -740,6 +782,8 @@ export class OfficeBattle extends Component {
           this.box(overlay, x - effect.size / 2, y - 1, effect.size, 2, new Color(165, 246, 255, 230 * alpha));
           this.box(overlay, x - 1, y - effect.size / 3, 2, effect.size * 2 / 3, new Color(240, 255, 255, 225 * alpha));
         }
+      } else if (effect.type === 'paperclip-arc') {
+        this.drawPaperclipArc(overlay, effect);
       } else if (effect.type === 'stamp-blast') {
         this.drawStampBlast(ground, overlay, x, y, effect.radius * cell, effect.level, 1 - alpha);
       } else if (effect.type === 'paper') {
