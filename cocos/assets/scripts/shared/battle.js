@@ -61,6 +61,21 @@ export const weapons = {
       impactSize: 26,
     },
   },
+  stampCannon: {
+    name: '公章炮',
+    w: 1,
+    h: 1,
+    stamp: { flight: .34, aftermath: 1.25 },
+    levels: [
+      { cost: 90, damage: 18, range: 3.1, radius: 1.10, cycle: 1.9, art: 'weapons/stamp-cannon/v1' },
+      { cost: 75, damage: 23, range: 3.4, radius: 1.40, cycle: 1.8, art: 'weapons/stamp-cannon/v2' },
+      { cost: 105, damage: 29, range: 3.7, radius: 1.70, cycle: 1.7, art: 'weapons/stamp-cannon/v3' },
+    ],
+    hitFeedback: {
+      reactionFrames: ['hit-light'], reactionDuration: .20,
+      impactArt: null, impactDuration: .18, impactSize: 24,
+    },
+  },
   shredder: {
     name: '碎纸机',
     w: 1,
@@ -149,6 +164,7 @@ export function newBattle() {
     towers: [],
     effects: [],
     projectiles: [],
+    stampShells: [],
     coffeeStains: [],
     coffeeHitTimes: new WeakMap(),
     priorityTarget: null,
@@ -653,6 +669,43 @@ function tickShredder(b, tower, tier, dt, reactions) {
   }
 }
 
+function tickStampCannon(b, tower, tier, dt) {
+  const { weapon, x, y } = tower;
+  tower.cooldown = Math.max(0, tower.cooldown - dt);
+  tower.flash = Math.max(0, tower.flash - dt);
+  if (tower.cooldown > 0) return;
+  const target = findTarget(b, x, y, tier.range);
+  if (!target) return;
+  const point = aimPoint(target, x, y);
+  aimAt(tower, target, x, y);
+  tower.cooldown = tier.cycle;
+  tower.flash = .18;
+  b.stampShells.push({
+    ...point, fromX: x + tower.aimX * .32, fromY: y + tower.aimY * .32,
+    level: tower.level, radius: tier.radius, damage: tier.damage, weapon,
+    hitFeedback: weapon.hitFeedback, left: weapon.stamp.flight, total: weapon.stamp.flight,
+  });
+}
+
+function advanceStampShells(b, dt, reactions) {
+  b.stampShells = b.stampShells.filter(shell => {
+    shell.left -= dt;
+    if (shell.left > 1e-8) return true;
+    const { x, y, radius, level } = shell;
+    const duration = shell.weapon.stamp.aftermath;
+    b.effects.push({ type: 'stamp-blast', x, y, radius, level, left: duration, total: duration });
+    for (const target of [...b.enemies, ...b.obstacles]) {
+      if (!isAlive(target)) continue;
+      const point = aimPoint(target, x, y);
+      if (Math.hypot(point.x - x, point.y - y) <= radius + 1e-8) {
+        const center = targetCenter(target);
+        hitEnemy(b, target, shell, center.x, center.y, reactions);
+      }
+    }
+    return false;
+  });
+}
+
 export function tick(b, dt) {
   b.effects = b.effects.filter((effect) => (effect.left -= dt) > 0);
   if (!active(b)) return;
@@ -700,11 +753,16 @@ export function tick(b, dt) {
   }
   const reactions = new Map();
   advanceProjectiles(b, dt, reactions);
+  advanceStampShells(b, dt, reactions);
   tickCoffeeStains(b, reactions);
   for (const t of b.towers) {
     const tier = t.weapon.levels[t.level];
     if (t.weapon.beam) {
       tickBeam(b, t, tier, dt, reactions);
+      continue;
+    }
+    if (t.weapon.stamp) {
+      tickStampCannon(b, t, tier, dt);
       continue;
     }
     if (t.weapon.paper) {
@@ -770,12 +828,14 @@ export function tick(b, dt) {
   if (!b.lives) {
     b.phase = 'lost';
     b.projectiles.length = 0;
+    b.stampShells.length = 0;
     b.coffeeStains.length = 0;
   }
   else if (b.nextWaveAt === null && b.waveSpawned === wave.count && !b.enemies.length) {
     if (b.wave + 1 === waves.length) {
       b.phase = 'clockout';
       b.projectiles.length = 0;
+      b.stampShells.length = 0;
       b.coffeeStains.length = 0;
     }
     else b.nextWaveAt = b.clock + rules.waveBreak;

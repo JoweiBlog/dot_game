@@ -23,6 +23,7 @@ const inventory = [
   { weapon: weapons.projector, x: 220 },
   { weapon: weapons.coffeeMachine, x: 405 },
   { weapon: weapons.shredder, x: 590 },
+  { weapon: weapons.stampCannon, x: 775 },
 ];
 const officeProps = ['desk-single', 'desk-double', 'plant-single', 'planter-short',
   'planter-long', 'meeting-long', 'meeting-round', 'cabinet-short', 'cabinet-long'];
@@ -69,10 +70,10 @@ const assets = new Set([
 for (const { weapon } of inventory) {
   const { hitFeedback, levels } = weapon;
   for (const level of levels) {
-    const poses = ('coffee' in weapon || 'paper' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
+    const poses = ('coffee' in weapon || 'paper' in weapon || 'stamp' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
     for (const pose of poses)
       assets.add(towerArt(level.art, pose));
-    if (!('beam' in weapon) && !('coffee' in weapon) && !('paper' in weapon)) assets.add(level.art + '/projectile-staple');
+    if (!('beam' in weapon) && !('coffee' in weapon) && !('paper' in weapon) && !('stamp' in weapon)) assets.add(level.art + '/projectile-staple');
   }
   if (hitFeedback.impactArt) assets.add(hitFeedback.impactArt);
   for (const pose of hitFeedback.reactionFrames) {
@@ -451,6 +452,76 @@ export class OfficeBattle extends Component {
     }
   }
 
+  private drawStampBlast(ground: Graphics, overlay: Graphics, x: number, y: number,
+    radius: number, level: number, age: number) {
+    const cx = x - width / 2, cy = height / 2 - y;
+    const residue = Math.min(1, (1 - age) * 2.8);
+    const crater = radius * (.33 + level * .065);
+    for (const [scale, tint] of [
+      [1, new Color(149, 102, 76, 212 * residue)],
+      [.84, new Color(80, 52, 44, 229 * residue)],
+      [.62, new Color(49 - level * 9, 36 - level * 7, 35 - level * 6, 235 * residue)],
+    ] as const) {
+      const size = crater * scale;
+      for (let i = 0; i < 12; i++) {
+        const angle = i * Math.PI / 6;
+        const edge = size * (1 + Math.sin(i * 4.7) * .15);
+        const px = cx + Math.cos(angle) * edge;
+        const py = cy + Math.sin(angle) * edge * .78 - (1 - scale) * crater * .16;
+        if (i === 0) ground.moveTo(px, py);
+        else ground.lineTo(px, py);
+      }
+      ground.close();
+      ground.fillColor = tint;
+      ground.fill();
+    }
+
+    const cracks = 5 + level * 3;
+    for (let i = 0; i < cracks; i++) {
+      const angle = i * Math.PI * 2 / cracks + .21 * Math.sin(i * 4);
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      const reach = radius * (.61 + .32 * Math.abs(Math.sin(i * 8)));
+      const jointX = cx + dx * reach * .68 - dy * 4;
+      const jointY = cy + dy * reach * .68 + dx * 4;
+      ground.moveTo(cx + dx * crater * .72, cy + dy * crater * .58);
+      ground.lineTo(jointX, jointY);
+      ground.lineTo(cx + dx * reach, cy + dy * reach);
+      ground.moveTo(jointX, jointY);
+      ground.lineTo(cx + dx * reach * .84 - dy * 11, cy + dy * reach * .84 + dx * 11);
+    }
+    ground.lineWidth = 1.8 + level * .9;
+    ground.strokeColor = new Color(63 - level * 9, 42 - level * 7, 35 - level * 5, (191 + level * 25) * residue);
+    ground.stroke();
+
+    const blast = Math.min(1, age * 2.7);
+    const fade = 1 - blast;
+    if (blast < 1) {
+      overlay.circle(cx, cy, radius * (.20 + .80 * (1 - fade ** 2)));
+      overlay.lineWidth = 2 + fade * (2 + level);
+      overlay.strokeColor = new Color(255, 169, 94, 245 * fade);
+      overlay.stroke();
+      overlay.circle(cx, cy, radius * (.17 + .28 * blast));
+      overlay.fillColor = new Color(255, 221, 159, 200 * fade ** 3);
+      overlay.fill();
+    }
+
+    for (let i = 0; i < 22 + level * 13; i++) {
+      const angle = i * 2.39996;
+      const flight = Math.min(1, age / (.33 + (i % 7) * .043 + level * .035));
+      const reach = radius * (.28 + Math.abs(Math.sin(i * 3.7)) * .72) * (1 - (1 - flight) ** 2);
+      const debris = flight < 1 ? overlay : ground;
+      const px = cx + Math.cos(angle) * reach;
+      const py = cy + Math.sin(angle) * reach + Math.sin(flight * Math.PI) * (15 + i % 6 * 4 + level * 11);
+      const size = (2 + i % 5 + level * .6) * (1 - flight * .45);
+      debris.moveTo(px - size, py);
+      debris.lineTo(px + size * .4, py + size);
+      debris.lineTo(px + size, py - size * .7);
+      debris.close();
+      debris.fillColor = i % 3 === 0 ? new Color(110, 75, 63, 255 * residue) : new Color(225, 179, 122, 245 * residue);
+      debris.fill();
+    }
+  }
+
   private drawPaperBurst(g: Graphics, x: number, y: number, direction: number,
     radius: number, span: number, level: number, age: number, seed: number) {
     const palette = [[249, 246, 229], [160, 227, 251], [255, 191, 125], [235, 161, 212]];
@@ -560,7 +631,7 @@ export class OfficeBattle extends Component {
       const dip = idle >= .82 && idle < 1.04;
       let pose = tower.fire > .15 ? 'fire-windup' : tower.fire > .1 ? 'fire-release'
         : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
-      if (tower.weapon.paper) pose = 'idle-open';
+      if (tower.weapon.paper || tower.weapon.stamp) pose = 'idle-open';
       if (tower.weapon.coffee) {
         pose = 'idle-open';
         const pressure = tower.fire > 0 ? 1 - tower.fire / tower.weapon.coffee.windup : 0;
@@ -576,7 +647,8 @@ export class OfficeBattle extends Component {
       const art = towerArt(tower.weapon.levels[tower.level].art, pose);
       let idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
       const direction = Math.atan2(tower.aimY, tower.aimX);
-      const kick = tower.weapon.paper ? tower.flash / .16 * 4 : 0;
+      const kick = tower.weapon.stamp ? tower.flash / .18 * 7 : tower.weapon.paper ? tower.flash / .16 * 4 : 0;
+      if (tower.weapon.stamp) idleSway = Math.sin(time * 3) * 1.3;
       if (tower.weapon.paper) {
         idleSway = tower.fire ? Math.sin(time * 75) * 3 : Math.sin(time * 4) * 1.5;
         const pulse = tower.fire ? .8 : .35 + .25 * Math.sin(time * 4);
@@ -621,6 +693,18 @@ export class OfficeBattle extends Component {
       transients.push({ art: shot.art, x: centerX(shot.x), y: centerY(shot.y),
         w: shot.size, h: shot.size, angle: shot.angle });
     }
+    for (const shell of battle.stampShells) {
+      const progress = 1 - shell.left / shell.total;
+      const x = centerX(shell.fromX + (shell.x - shell.fromX) * progress) - width / 2;
+      const y = height / 2 - centerY(shell.fromY + (shell.y - shell.fromY) * progress);
+      const lift = Math.sin(progress * Math.PI) * (24 + shell.level * 5);
+      overlay.circle(x, y + lift, 6 + shell.level);
+      overlay.fillColor = new Color(185, 33, 42);
+      overlay.fill();
+      overlay.roundRect(x - 4, y + lift - 4, 8, 8, 1);
+      overlay.fillColor = new Color(255, 213, 140);
+      overlay.fill();
+    }
     for (const effect of battle.effects) {
       const x = centerX(effect.x), y = centerY(effect.y);
       const alpha = effect.left / effect.total;
@@ -634,6 +718,8 @@ export class OfficeBattle extends Component {
           this.box(overlay, x - effect.size / 2, y - 1, effect.size, 2, new Color(165, 246, 255, 230 * alpha));
           this.box(overlay, x - 1, y - effect.size / 3, 2, effect.size * 2 / 3, new Color(240, 255, 255, 225 * alpha));
         }
+      } else if (effect.type === 'stamp-blast') {
+        this.drawStampBlast(ground, overlay, x, y, effect.radius * cell, effect.level, 1 - alpha);
       } else if (effect.type === 'paper') {
         this.drawPaperBurst(overlay, x, y, Math.atan2(effect.dy, effect.dx),
           effect.radius * cell, effect.angle, effect.level, 1 - alpha, effect.seed);

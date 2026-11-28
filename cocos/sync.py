@@ -34,6 +34,7 @@ groups = {
     **{f"weapons/projector/v{level}/topdown": projector_frames for level in range(1, 4)},
     **{f"weapons/coffee-machine/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
     **{f"weapons/shredder/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
+    **{f"weapons/stamp-cannon/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
 }
 for group, names in groups.items():
     target = art / group
