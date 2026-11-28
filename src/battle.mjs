@@ -61,6 +61,21 @@ export const weapons = {
       impactSize: 26,
     },
   },
+  shredder: {
+    name: '碎纸机',
+    w: 1,
+    h: 1,
+    paper: { angle: 80, windup: .24, slowDuration: .8 },
+    levels: [
+      { cost: 75, damage: 15, range: 2.4, radius: 2.6, slow: .12, cycle: 1.75, art: 'weapons/shredder/v1' },
+      { cost: 65, damage: 19, range: 2.6, radius: 2.8, slow: .19, cycle: 1.65, art: 'weapons/shredder/v2' },
+      { cost: 95, damage: 23, range: 2.8, radius: 3.0, slow: .26, cycle: 1.55, art: 'weapons/shredder/v3' },
+    ],
+    hitFeedback: {
+      reactionFrames: ['hit-light'], reactionDuration: .20,
+      impactArt: null, impactDuration: .18, impactSize: 22,
+    },
+  },
   coffeeMachine: {
     name: '咖啡机',
     w: 1,
@@ -90,16 +105,16 @@ export const enemyTypes = {
 export const waves = [
   {
     title: '第一批同事',
-    count: 4,
-    interval: 5,
+    count: 16,
+    interval: 3,
     hp: 95,
     speed: 0.7,
     reward: 16,
   },
   {
     title: '第二批同事',
-    count: 6,
-    interval: 4,
+    count: 24,
+    interval: 2.5,
     hp: 115,
     speed: 0.75,
     reward: 18,
@@ -107,8 +122,8 @@ export const waves = [
   },
   {
     title: '最后一批同事',
-    count: 8,
-    interval: 2.5,
+    count: 32,
+    interval: 1.8,
     hp: 145,
     speed: 0.8,
     reward: 22,
@@ -142,6 +157,7 @@ export function newBattle() {
     wave: 0,
     waveStartedAt: 0,
     waveSpawned: 0,
+    waveBatches: 0,
     nextWaveAt: null,
     spawned: 0,
     kills: 0,
@@ -233,6 +249,7 @@ export function startWave(b) {
   }
   b.waveStartedAt = b.clock;
   b.waveSpawned = 0;
+  b.waveBatches = 0;
   b.nextWaveAt = null;
   return true;
 }
@@ -268,9 +285,21 @@ export function targetCenter(target) {
     : { x: target.x, y: target.y };
 }
 
+function closestObstaclePoint(obstacle, x, y) {
+  const left = obstacle.x - .5, top = obstacle.y - .5;
+  return {
+    x: Math.max(left, Math.min(x, left + obstacle.w)),
+    y: Math.max(top, Math.min(y, top + obstacle.h)),
+  };
+}
+
+function aimPoint(target, x, y) {
+  return target.kind === 'obstacle' ? closestObstaclePoint(target, x, y) : targetCenter(target);
+}
+
 function inRange(target, x, y, range) {
   if (!isAlive(target)) return false;
-  const point = targetCenter(target);
+  const point = aimPoint(target, x, y);
   return Math.hypot(x - point.x, y - point.y) <= range + 1e-8;
 }
 
@@ -431,7 +460,7 @@ export function beamArea(tower) {
 }
 
 function aimAt(tower, target, x, y) {
-  const point = targetCenter(target);
+  const point = aimPoint(target, x, y);
   const dx = point.x - x, dy = point.y - y;
   const distance = Math.hypot(dx, dy);
   if (distance > 0) {
@@ -494,7 +523,7 @@ function tickBeam(b, tower, tier, dt, reactions) {
   }
 }
 
-function insideCoffeeStain(stain, x, y) {
+function insideSector(stain, x, y) {
   const dx = x - stain.x, dy = y - stain.y;
   const distance = Math.hypot(dx, dy);
   return distance <= stain.radius + 1e-8 &&
@@ -504,17 +533,29 @@ function insideCoffeeStain(stain, x, y) {
 export function coffeeSlow(stains, enemy, clock) {
   let slow = 0;
   for (const stain of stains) {
-    if (clock + 1e-8 < stain.expiresAt && insideCoffeeStain(stain, enemy.x, enemy.y))
+    if (clock + 1e-8 < stain.expiresAt && insideSector(stain, enemy.x, enemy.y))
       slow = Math.max(slow, stain.slow);
   }
   return slow;
 }
 
-function obstacleInCoffeeStain(stain, obstacle) {
-  for (let y = obstacle.y; y < obstacle.y + obstacle.h; y++) {
-    for (let x = obstacle.x; x < obstacle.x + obstacle.w; x++) {
-      if (insideCoffeeStain(stain, x, y)) return true;
+function obstacleInSector(sector, obstacle) {
+  const nearest = closestObstaclePoint(obstacle, sector.x, sector.y);
+  if (insideSector(sector, nearest.x, nearest.y)) return true;
+  const left = obstacle.x - .5, top = obstacle.y - .5;
+  for (const x of [left, left + obstacle.w]) {
+    for (const y of [top, top + obstacle.h]) {
+      if (insideSector(sector, x, y)) return true;
     }
+  }
+
+  // An edge of the sector can cross the box even when no corner is inside.
+  const cos = sector.halfAngleCos;
+  const sin = Math.sqrt(1 - cos * cos);
+  for (const side of [-sin, sin]) {
+    const dx = (sector.dx * cos - sector.dy * side) * sector.radius;
+    const dy = (sector.dy * cos + sector.dx * side) * sector.radius;
+    if (boxImpact(sector, dx, dy, obstacle) !== Infinity) return true;
   }
   return false;
 }
@@ -528,7 +569,7 @@ function tickCoffeeStains(b, reactions) {
     let strongest = null;
     let ready = false;
     for (const stain of b.coffeeStains) {
-      const covered = obstacle ? obstacleInCoffeeStain(stain, target) : insideCoffeeStain(target, stain);
+      const covered = obstacle ? obstacleInSector(stain, target) : insideSector(target, stain);
       if (!covered) continue;
       if (!strongest || stain.damage > strongest.damage) strongest = stain;
       if (b.clock + 1e-8 >= stain.createdAt + stain.interval) ready = true;
@@ -577,6 +618,41 @@ function tickCoffeeMachine(b, tower, tier, dt) {
   });
 }
 
+function tickShredder(b, tower, tier, dt, reactions) {
+  const { weapon, x, y } = tower;
+  tower.cooldown = Math.max(0, tower.cooldown - dt);
+  tower.flash = Math.max(0, tower.flash - dt);
+  if (!tower.fire) {
+    if (tower.cooldown > 0) return;
+    const target = findTarget(b, x, y, tier.range);
+    if (!target) return;
+    aimAt(tower, target, x, y);
+    tower.fire = weapon.paper.windup;
+    tower.cooldown = tier.cycle;
+    return;
+  }
+  tower.fire = Math.max(0, tower.fire - dt);
+  if (tower.fire > 1e-8) return;
+  tower.fire = 0;
+  tower.flash = .16;
+  const sector = {
+    x, y, dx: tower.aimX, dy: tower.aimY, radius: tier.radius,
+    halfAngleCos: Math.cos(weapon.paper.angle * Math.PI / 360),
+  };
+  const attack = { weapon, damage: tier.damage, hitFeedback: weapon.hitFeedback };
+  b.effects.push({ type: 'paper', ...sector, seed: b.clock, angle: weapon.paper.angle, level: tower.level, left: .46, total: .46 });
+  for (const enemy of b.enemies) {
+    if (!isAlive(enemy) || !insideSector(sector, enemy.x, enemy.y)) continue;
+    hitEnemy(b, enemy, attack, enemy.x, enemy.y, reactions);
+    if (enemy.hp > 0) enemy.paperSlowUntil[tower.level] = b.clock + weapon.paper.slowDuration;
+  }
+  for (const obstacle of b.obstacles) {
+    if (!obstacleInSector(sector, obstacle)) continue;
+    const point = targetCenter(obstacle);
+    hitEnemy(b, obstacle, attack, point.x, point.y, reactions);
+  }
+}
+
 export function tick(b, dt) {
   b.effects = b.effects.filter((effect) => (effect.left -= dt) > 0);
   if (!active(b)) return;
@@ -585,33 +661,42 @@ export function tick(b, dt) {
   if (b.nextWaveAt !== null && b.clock + 1e-8 >= b.nextWaveAt) startWave(b);
   const wave = waves[b.wave];
   while (b.nextWaveAt === null && b.waveSpawned < wave.count &&
-         b.clock - b.waveStartedAt + 1e-8 >= rules.waveWarning + b.waveSpawned * wave.interval) {
-    const route = b.waveSpawned % paths.length;
-    const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
-    const stats = enemyTypes[type] ?? wave;
-    b.enemies.push({
-      type,
-      route,
-      x: paths[route][0][0],
-      y: paths[route][0][1],
-      facing: 1,
-      hp: stats.hp,
-      stats,
-      distance: 0,
-      remaining: Infinity,
-      hit: 0,
-      hitFeedback: null,
-      reactionReadyAt: 0,
-      speech: createDialogue(type, b.spawned, b.clock),
-    });
-    b.waveSpawned++;
-    b.spawned++;
+         b.clock - b.waveStartedAt + 1e-8 >= rules.waveWarning + b.waveBatches * wave.interval) {
+    const maxBatch = Math.min(3, wave.count - b.waveSpawned);
+    const batchSize = 1 + Math.floor(Math.random() * maxBatch);
+    b.waveBatches++;
+    for (let i = 0; i < batchSize; i++) {
+      const route = b.waveSpawned % paths.length;
+      const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
+      const stats = enemyTypes[type] ?? wave;
+      b.enemies.push({
+        type,
+        route,
+        x: paths[route][0][0],
+        y: paths[route][0][1],
+        facing: 1,
+        hp: stats.hp,
+        stats,
+        distance: 0,
+        remaining: Infinity,
+        hit: 0,
+        hitFeedback: null,
+        reactionReadyAt: 0,
+        paperSlowUntil: [0, 0, 0],
+        speech: createDialogue(type, b.spawned, b.clock),
+      });
+      b.waveSpawned++;
+      b.spawned++;
+    }
   }
   for (const e of b.enemies) {
     e.hit = Math.max(0, e.hit - dt);
     e.previousX = e.x;
     e.previousY = e.y;
-    advance(e, dt, coffeeSlow(b.coffeeStains, e, b.clock - dt));
+    const clock = b.clock - dt;
+    const paperLevel = e.paperSlowUntil.reduce((level, until, i) => until > clock ? i : level, -1);
+    const paperSlow = weapons.shredder.levels[paperLevel]?.slow ?? 0;
+    advance(e, dt, Math.max(paperSlow, coffeeSlow(b.coffeeStains, e, clock)));
   }
   const reactions = new Map();
   advanceProjectiles(b, dt, reactions);
@@ -620,6 +705,10 @@ export function tick(b, dt) {
     const tier = t.weapon.levels[t.level];
     if (t.weapon.beam) {
       tickBeam(b, t, tier, dt, reactions);
+      continue;
+    }
+    if (t.weapon.paper) {
+      tickShredder(b, t, tier, dt, reactions);
       continue;
     }
     if (t.weapon.coffee) {

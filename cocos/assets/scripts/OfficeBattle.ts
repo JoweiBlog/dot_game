@@ -22,6 +22,7 @@ const inventory = [
   { weapon: weapons.stapler, x: 35 },
   { weapon: weapons.projector, x: 220 },
   { weapon: weapons.coffeeMachine, x: 405 },
+  { weapon: weapons.shredder, x: 590 },
 ];
 const officeProps = ['desk-single', 'desk-double', 'plant-single', 'planter-short',
   'planter-long', 'meeting-long', 'meeting-round', 'cabinet-short', 'cabinet-long'];
@@ -68,10 +69,10 @@ const assets = new Set([
 for (const { weapon } of inventory) {
   const { hitFeedback, levels } = weapon;
   for (const level of levels) {
-    const poses = 'coffee' in weapon ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
+    const poses = ('coffee' in weapon || 'paper' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
     for (const pose of poses)
       assets.add(towerArt(level.art, pose));
-    if (!('beam' in weapon) && !('coffee' in weapon)) assets.add(level.art + '/projectile-staple');
+    if (!('beam' in weapon) && !('coffee' in weapon) && !('paper' in weapon)) assets.add(level.art + '/projectile-staple');
   }
   if (hitFeedback.impactArt) assets.add(hitFeedback.impactArt);
   for (const pose of hitFeedback.reactionFrames) {
@@ -450,6 +451,43 @@ export class OfficeBattle extends Component {
     }
   }
 
+  private drawPaperBurst(g: Graphics, x: number, y: number, direction: number,
+    radius: number, span: number, level: number, age: number, seed: number) {
+    const palette = [[249, 246, 229], [160, 227, 251], [255, 191, 125], [235, 161, 212]];
+    const forwardX = Math.cos(direction), forwardY = -Math.sin(direction);
+    const originX = x - width / 2 + forwardX * 16;
+    const originY = height / 2 - y + forwardY * 16;
+    for (let i = 0; i < 38 + level * 14; i++) {
+      const sample = (channel: number) => {
+        const value = Math.sin(seed * 53.19 + i * 127.1 + channel * 311.7) * 43758.5453;
+        return value - Math.floor(value);
+      };
+      const t = (age - sample(0) * .085) / (.76 + sample(1) * .22);
+      if (t < 0 || t >= 1) continue;
+      const spread = sample(2) * 2 - 1;
+      const angle = direction + spread * (span * Math.PI / 360 + .15);
+      const burst = 1 - (1 - t) ** 3;
+      const scatter = Math.max(0, (burst - .23) / .77);
+      const launch = Math.min(1, burst / .23) * (9 + sample(3) * 8);
+      const reach = (radius - 26) * (.25 + sample(4) * .77) * scatter;
+      const drift = Math.sin(t * 8 + sample(5) * 6) * scatter * (2 + sample(6) * 5);
+      const cx = originX + forwardX * launch + Math.cos(angle) * reach - forwardY * drift;
+      const cy = originY + forwardY * launch - Math.sin(angle) * reach + forwardX * drift
+        + Math.sin(Math.PI * t) * (2 + sample(7) * 12);
+      const spin = sample(8) * Math.PI * 2 + t * (sample(9) * 26 - 13);
+      const dx = Math.cos(spin), dy = Math.sin(spin);
+      const length = 1.5 + sample(10) * 3.5, halfWidth = .5 + Math.abs(Math.sin(spin)) * 1.4;
+      g.moveTo(cx - dx * length - dy * halfWidth, cy - dy * length + dx * halfWidth);
+      g.lineTo(cx + dx * length - dy * halfWidth, cy + dy * length + dx * halfWidth);
+      g.lineTo(cx + dx * length + dy * halfWidth, cy + dy * length - dx * halfWidth);
+      g.lineTo(cx - dx * length + dy * halfWidth, cy - dy * length - dx * halfWidth);
+      g.close();
+      const [r, green, b] = sample(11) < level * .22 ? palette[1 + Math.floor(sample(12) * 3)] : palette[0];
+      g.fillColor = new Color(r, green, b, 248 * Math.min(1, (1 - t) * 2));
+      g.fill();
+    }
+  }
+
   private drawCoffeeSteps(g: Graphics, x: number, y: number, distance: number, facing: number, slow: number) {
     const phase = (distance * 5.5) % 1;
     const cx = x - width / 2, cy = height / 2 - y;
@@ -522,6 +560,7 @@ export class OfficeBattle extends Component {
       const dip = idle >= .82 && idle < 1.04;
       let pose = tower.fire > .15 ? 'fire-windup' : tower.fire > .1 ? 'fire-release'
         : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
+      if (tower.weapon.paper) pose = 'idle-open';
       if (tower.weapon.coffee) {
         pose = 'idle-open';
         const pressure = tower.fire > 0 ? 1 - tower.fire / tower.weapon.coffee.windup : 0;
@@ -535,10 +574,21 @@ export class OfficeBattle extends Component {
         }
       }
       const art = towerArt(tower.weapon.levels[tower.level].art, pose);
-      const idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
+      let idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
+      const direction = Math.atan2(tower.aimY, tower.aimX);
+      const kick = tower.weapon.paper ? tower.flash / .16 * 4 : 0;
+      if (tower.weapon.paper) {
+        idleSway = tower.fire ? Math.sin(time * 75) * 3 : Math.sin(time * 4) * 1.5;
+        const pulse = tower.fire ? .8 : .35 + .25 * Math.sin(time * 4);
+        const cx = x - width / 2 + Math.cos(direction) * 11;
+        const cy = height / 2 - y - Math.sin(direction) * 11;
+        overlay.circle(cx, cy, 2.4);
+        overlay.fillColor = new Color(130, 255, 205, 255 * pulse);
+        overlay.fill();
+      }
       entities.push({ art: towerBase, x, y, w: cell, h: cell });
-      entities.push({ art, x, y, w: cell, h: cell,
-        angle: -Math.atan2(tower.aimY, tower.aimX) * 180 / Math.PI + idleSway, object: tower });
+      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick, w: cell, h: cell,
+        angle: -direction * 180 / Math.PI + idleSway, object: tower });
     }
     let speechCount = 0;
     for (const enemy of battle.enemies) {
@@ -584,6 +634,9 @@ export class OfficeBattle extends Component {
           this.box(overlay, x - effect.size / 2, y - 1, effect.size, 2, new Color(165, 246, 255, 230 * alpha));
           this.box(overlay, x - 1, y - effect.size / 3, 2, effect.size * 2 / 3, new Color(240, 255, 255, 225 * alpha));
         }
+      } else if (effect.type === 'paper') {
+        this.drawPaperBurst(overlay, x, y, Math.atan2(effect.dy, effect.dx),
+          effect.radius * cell, effect.angle, effect.level, 1 - alpha, effect.seed);
       } else if (effect.type === 'coffee-hit') {
         const cx = x - width / 2, cy = height / 2 - y;
         const age = 1 - alpha;
