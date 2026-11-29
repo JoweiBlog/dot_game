@@ -14,4 +14,4 @@
 
 ## 消息风暴聊天图标
 
-`weapons/message-storm/v1…v3/topdown/idle-open.png` 为原创程序绘制的三级聊天图标，448 × 448 透明画布，无外部品牌资源。使用 Pillow 运行 `python assets/office-kit/generate_message_storm.py` 可重建，再执行 `python cocos/sync.py` 同步。机身不追踪转向；发射气泡、白色气浪、破泡粒子和眩晕头顶消息框由 Cocos Graphics 实时绘制。完整规格见[消息风暴](../../docs/plans/message-storm.md)。
+`weapons/message-storm/v1…v3/topdown/idle-open.png` 为原创程序绘制的三级聊天图标，448 × 448 透明画布，无外部品牌资源。使用 Pillow 运行 `python assets/office-kit/generate_message_storm.py` 可重建，再执行 `python cocos/sync.py` 同步。机身不追踪转向，四向/八向同时齐射；发射气泡、白色气浪、破泡粒子和眩晕头顶消息框由 Cocos Graphics 实时绘制。完整规格见[消息风暴](../../docs/plans/message-storm.md)。

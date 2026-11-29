@@ -24,35 +24,38 @@ function frames(b, duration) {
 function directShot(b, target, level = 0, overrides = {}) {
   const tier = weapon.levels[level];
   b.projectiles.push({ x: target.x, y: target.y + .4, dx: 0, dy: -1,
-    speed: 7, distanceLeft: 4, damage: tier.damage, weapon, hitFeedback: weapon.hitFeedback,
+    speed: 7, damage: tier.damage, weapon, hitFeedback: weapon.hitFeedback,
     message: { level, stun: tier.stun, radius: tier.splashRadius, damage: tier.splashDamage, splashStun: tier.splashStun },
     ...overrides });
 }
 
 for (let level = 0; level < 3; level++) {
   const tier = weapon.levels[level];
-  test(`V${level + 1} emits ${tier.directions} fixed clockwise directions with a stable same-direction cycle`, () => {
+  test(`V${level + 1} fires all ${tier.directions} directions together and waits a full volley cycle`, () => {
     const { b } = setup(level, [enemy(3.7)]);
-    const shots = [];
-    tick(b, .01); shots.push(...b.projectiles); b.projectiles = [];
-    for (let i = 0; i < tier.directions; i++) {
-      tick(b, tier.cycle / tier.directions);
-      shots.push(...b.projectiles); b.projectiles = [];
-    }
-    assert.equal(shots.length, tier.directions + 1);
-    shots.forEach((s, i) => {
-      const angle = -Math.PI / 2 + (i % tier.directions) * Math.PI * 2 / tier.directions;
-      assert.ok(Math.abs(s.dx - Math.cos(angle)) < 1e-8);
-      assert.ok(Math.abs(s.dy - Math.sin(angle)) < 1e-8);
+    tick(b, .01);
+    const first = [...b.projectiles];
+    assert.equal(first.length, tier.directions);
+    first.forEach((shot, i) => {
+      const angle = -Math.PI / 2 + i * Math.PI * 2 / tier.directions;
+      assert.ok(Math.abs(shot.dx - Math.cos(angle)) < 1e-8);
+      assert.ok(Math.abs(shot.dy - Math.sin(angle)) < 1e-8);
+      assert.equal(shot.bornAt, first[0].bornAt);
+      assert.equal(shot.distanceLeft, undefined);
     });
-    assert.ok(Math.abs(shots.at(-1).bornAt - shots[0].bornAt - tier.cycle) < 1e-8);
+    b.projectiles = [];
+    tick(b, tier.cycle - .001);
+    assert.equal(b.projectiles.length, 0);
+    tick(b, .001);
+    assert.equal(b.projectiles.length, tier.directions);
+    for (const shot of b.projectiles) assert.ok(Math.abs(shot.bornAt - first[0].bornAt - tier.cycle) < 1e-8);
   });
-  test(`V${level + 1} catches up elapsed slots without changing their scheduled cadence`, () => {
+  test(`V${level + 1} keeps volley timestamps stable across larger steps`, () => {
     const { b } = setup(level, [enemy(3.7)]);
     tick(b, .01); b.projectiles = [];
-    tick(b, tier.cycle);
-    assert.equal(b.projectiles.length, tier.directions);
-    b.projectiles.forEach((s, i) => assert.ok(Math.abs(s.bornAt - .01 - (i + 1) * tier.cycle / tier.directions) < 1e-8));
+    tick(b, tier.cycle * 2);
+    assert.equal(b.projectiles.length, tier.directions * 2);
+    b.projectiles.forEach((shot, i) => assert.ok(Math.abs(shot.bornAt - .01 - (1 + Math.floor(i / tier.directions)) * tier.cycle) < 1e-8));
   });
   for (const type of ['office-worker', 'blame-shifter']) {
     test(`V${level + 1} directly damages and stuns ${type}, independently of hit-reaction protection`, () => {
@@ -87,32 +90,43 @@ test('sensing boundary is inclusive and priority targets never change direction'
     const target = enemy(x);
     const { b } = setup(0, [target]); selectPriorityTarget(b, target);
     tick(b, .01);
-    assert.equal(b.projectiles.length, gap <= 0 ? 1 : 0);
+    assert.equal(b.projectiles.length, gap <= 0 ? weapon.levels[0].directions : 0);
     if (gap <= 0) assert.equal(b.projectiles[0].dy, -1);
   }
 });
 
-test('leaving sensing circle stops emission, resumes the pending direction and never bursts missed slots', () => {
+test('leaving sensing circle stops emission, resumes one complete volley and never bursts missed slots', () => {
   const target = enemy(3.7);
   const { b, tower } = setup(0, [target]);
   tick(b, .01); b.projectiles = [];
   b.enemies = []; tick(b, 10);
   assert.equal(b.projectiles.length, 0);
   b.enemies = [target]; tick(b, .01);
-  assert.equal(b.projectiles.length, 1);
-  assert.ok(Math.abs(b.projectiles[0].dx - 1) < 1e-8);
-  assert.equal(tower.messageAngle, 180);
+  assert.equal(b.projectiles.length, 4);
+  assert.equal(b.projectiles[0].dy, -1);
+  assert.ok(Math.abs(tower.messageNextAt - b.projectiles[0].bornAt - weapon.levels[0].cycle) < 1e-8);
 });
 
-test('a fixed shot misses an off-axis sensed enemy and expires at its independent range', () => {
-  const { b, tower, enemies } = setup(0, [enemy(3.7)]);
-  tower.messageAngle = 90;
-  tick(b, .01); const shot = b.projectiles[0];
-  b.towers = [];
-  frames(b, weapon.levels[0].flightRange / 7 + .05);
+test('a missed fixed shot travels beyond the former short range to the map boundary', () => {
+  const { b, enemies } = setup(0, [enemy(3.7)]);
+  tick(b, .01);
+  const shot = b.projectiles.find(shot => shot.dx > .99);
+  b.projectiles = [shot]; b.towers = [];
+  frames(b, 1);
   assert.equal(enemies[0].hp, 100);
+  assert.ok(b.projectiles.includes(shot));
+  assert.ok(shot.x > 9);
+  frames(b, 2);
   assert.equal(b.projectiles.length, 0);
-  assert.ok(shot.distanceLeft === 0);
+});
+
+test('a bubble can hit an enemy far outside the sensing circle along its fixed ray', () => {
+  const target = enemy(8); const { b } = setup(0, [target]); b.towers = [];
+  directShot(b, target, 0, {x: 0, y: 2, dx: 1, dy: 0});
+  frames(b, 1.5);
+  assert.equal(target.hp, 97);
+  assert.ok(target.stunUntil > b.clock);
+  assert.equal(b.projectiles.length, 0);
 });
 
 for (const level of [0, 1]) {
@@ -137,7 +151,7 @@ test('V3 splash excludes its direct target and applies weaker stun once within t
   assert.equal(b.effects.filter(e => e.type === 'message-burst').length, 1);
 });
 
-test('repeated stun extends to a deadline without adding durations or shortening a longer existing stun', () => {
+test('hits during stun still damage but never refresh, extend or queue another stun', () => {
   const target = enemy(); const { b } = setup(2, [target]); b.towers = [];
   directShot(b, target, 2); tick(b, .03);
   const end = target.stunUntil;
@@ -145,8 +159,45 @@ test('repeated stun extends to a deadline without adding durations or shortening
   assert.equal(target.stunUntil, end);
   frames(b, 1);
   directShot(b, target, 2); tick(b, .03);
+  assert.equal(target.stunUntil, end);
+  assert.equal(target.hp, 87);
+  frames(b, .8);
+  assert.ok(target.stunUntil < b.clock);
+  assert.equal(target.stunUntil, end); // No queued application at expiry.
+  directShot(b, target, 2); tick(b, .03);
   assert.ok(Math.abs(target.stunUntil - b.clock - 1.8) < 1e-8);
+  assert.equal(target.hp, 82);
 });
+
+test('even a stronger direct hit cannot replace an active secondary stun', () => {
+  const target = enemy(); const { b } = setup(2, [target]); b.towers = [];
+  target.stunUntil = .7;
+  directShot(b, target, 2); tick(b, .03);
+  assert.equal(target.stunUntil, .7);
+  assert.equal(target.hp, 95);
+});
+
+test('a new hit exactly when the previous stun expires starts a fresh duration', () => {
+  const target = enemy(); const { b } = setup(0, [target]); b.towers = [];
+  target.stunUntil = .03;
+  directShot(b, target, 0); tick(b, .03);
+  assert.equal(target.stunUntil, 1.03);
+});
+
+for (let level = 0; level < 3; level++) {
+  test(`V${level + 1} leaves a movement window between same-direction volleys`, () => {
+    const target = enemy(2, 'office-worker', .04);
+    const { b } = setup(level, [target]);
+    frames(b, .15);
+    assert.ok(target.stunUntil > b.clock);
+    const atImpact = target.distance;
+    const until = target.stunUntil;
+    frames(b, weapon.levels[level].stun + .3);
+    assert.equal(target.stunUntil, until);
+    assert.ok(target.distance > atImpact + .005);
+    assert.ok(weapon.levels[level].cycle - weapon.levels[level].stun >= .59);
+  });
+}
 
 test('stun expiry restores only the unfrozen part of the frame and still applies coffee slow', () => {
   const target = enemy(2, 'office-worker', 1);
@@ -157,14 +208,16 @@ test('stun expiry restores only the unfrozen part of the frame and still applies
   assert.ok(Math.abs(target.distance - 2 - .05 * .4) < 1e-8);
 });
 
-test('V3 projectile intercepted by furniture only deals direct damage and does not stun or splash', () => {
+test('message bubbles pass through furniture without damaging it or producing a burst', () => {
   const target = enemy(2.5); const { b } = setup(2, [target]); b.towers = [];
   const obstacle = { kind:'obstacle',x:2,y:2,w:1,h:1,hp:100,cells:[] };
   b.obstacles = [obstacle]; directShot(b, obstacle, 2); tick(b, .03);
-  assert.equal(obstacle.hp, 95);
+  assert.equal(obstacle.hp, 100);
   assert.equal(obstacle.stunUntil, undefined);
   assert.equal(target.hp, 100);
   assert.equal(b.kills, 0);
+  assert.equal(b.projectiles.length, 1);
+  assert.equal(b.effects.filter(e => e.type === 'message-burst').length, 0);
 });
 
 test('a killing burst rewards each victim once, and can still splash after direct target dies', () => {
@@ -174,11 +227,11 @@ test('a killing burst rewards each victim once, and can still splash after direc
   assert.equal(b.kills, 2); assert.equal(b.gold, gold + 14);
 });
 
-test('upgrade retains the next map direction, while already fired bubbles retain their old stats after removal', () => {
+test('upgrade retains the next volley deadline, while already fired bubbles retain their old stats after removal', () => {
   const { b, tower, enemies } = setup();
   tick(b, .01); const shot = b.projectiles[0];
   assert.ok(upgrade(b, tower));
-  assert.equal(tower.messageAngle, 90);
+  assert.ok(Math.abs(tower.messageNextAt - b.clock - 2.8) < 1e-8);
   assert.ok(clear(b, tower)); frames(b, .2);
   assert.equal(enemies[0].hp, 97);
   assert.equal(shot.message.stun, 1);

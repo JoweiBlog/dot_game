@@ -800,8 +800,11 @@ export class OfficeBattle extends Component {
         const pulse = .35 + .15 * Math.sin(time * 4);
         this.drawMessageBubble(overlay, x + 14, y - 19 - Math.sin(time * 3), 5 + pulse * 2, pulse);
         if (tower.flash > 0) {
-          const a = tower.messageFlashAngle;
-          overlay.circle(x - width / 2 + Math.cos(a) * 20, height / 2 - y - Math.sin(a) * 20, 3 + tower.flash * 20);
+          const directions = tower.messageFlashDirections;
+          for (let i = 0; i < directions; i++) {
+            const a = i * Math.PI * 2 / directions - Math.PI / 2;
+            overlay.circle(x - width / 2 + Math.cos(a) * 20, height / 2 - y - Math.sin(a) * 20, 3 + tower.flash * 20);
+          }
           overlay.fillColor = new Color(220, 255, 247, 255 * tower.flash / .12);
           overlay.fill();
         }

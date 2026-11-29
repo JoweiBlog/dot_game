@@ -65,9 +65,9 @@ export const weapons = {
     name: '消息风暴', w: 1, h: 1,
     message: true,
     levels: [
-      { cost: 75, damage: 3, range: 2.8, directions: 4, cycle: 2.4, stun: 1.0, flightRange: 4.2, speed: 7, splashRadius: 0, splashDamage: 0, splashStun: 0, art: 'weapons/message-storm/v1' },
-      { cost: 65, damage: 4, range: 3.1, directions: 8, cycle: 2.0, stun: 1.4, flightRange: 4.6, speed: 7, splashRadius: 0, splashDamage: 0, splashStun: 0, art: 'weapons/message-storm/v2' },
-      { cost: 90, damage: 5, range: 3.4, directions: 8, cycle: 1.6, stun: 1.8, flightRange: 5.0, speed: 7, splashRadius: .85, splashDamage: 2, splashStun: .7, art: 'weapons/message-storm/v3' },
+      { cost: 75, damage: 3, range: 2.8, directions: 4, cycle: 2.8, stun: 1.0, speed: 7, splashRadius: 0, splashDamage: 0, splashStun: 0, art: 'weapons/message-storm/v1' },
+      { cost: 65, damage: 4, range: 3.1, directions: 8, cycle: 2.6, stun: 1.4, speed: 7, splashRadius: 0, splashDamage: 0, splashStun: 0, art: 'weapons/message-storm/v2' },
+      { cost: 90, damage: 5, range: 3.4, directions: 8, cycle: 2.4, stun: 1.8, speed: 7, splashRadius: .85, splashDamage: 2, splashStun: .7, art: 'weapons/message-storm/v3' },
     ],
     hitFeedback: {
       reactionFrames: ['hit-light'], reactionDuration: 0,
@@ -418,17 +418,19 @@ function enemyImpact(shot, dx, dy, enemy) {
 
 function advanceProjectiles(b, dt, reactions) {
   b.projectiles = b.projectiles.filter((shot) => {
-    const travel = Math.min(shot.speed * dt, shot.distanceLeft ?? Infinity);
+    const travel = shot.speed * dt;
     if (travel <= 0) return true;
     const dx = shot.dx * travel, dy = shot.dy * travel;
     const edge = distanceToMapEdge(shot.x, shot.y, shot.dx, shot.dy);
     let impactAt = Math.min(1, edge / travel);
     let target = null;
-    for (const obstacle of b.obstacles) {
-      const time = boxImpact(shot, dx, dy, obstacle);
-      if (time <= impactAt) {
-        target = obstacle;
-        impactAt = time;
+    if (!shot.message) {
+      for (const obstacle of b.obstacles) {
+        const time = boxImpact(shot, dx, dy, obstacle);
+        if (time <= impactAt) {
+          target = obstacle;
+          impactAt = time;
+        }
       }
     }
     for (const enemy of b.enemies) {
@@ -444,8 +446,7 @@ function advanceProjectiles(b, dt, reactions) {
       else hitEnemy(b, target, shot, shot.x + dx * impactAt, shot.y + dy * impactAt, reactions);
       return false;
     }
-    if (shot.distanceLeft !== undefined) shot.distanceLeft = Math.max(0, shot.distanceLeft - travel);
-    if (edge <= travel || shot.distanceLeft === 0) return false;
+    if (edge <= travel) return false;
     shot.x += dx;
     shot.y += dy;
     return true;
@@ -706,35 +707,36 @@ function tickShredder(b, tower, tier, dt, reactions) {
 
 function tickMessageStorm(b, tower, tier, dt) {
   tower.flash = Math.max(0, tower.flash - dt);
-  tower.messageAngle ??= 0;
   tower.messageNextAt ??= b.clock;
-  // A sensing circle enables the scheduler, but never selects or retains a target.
+  // A sensing circle enables a full volley; it never selects a target or a direction.
   const sensed = b.enemies.some(enemy => inRange(enemy, tower.x, tower.y, tier.range));
   if (!sensed) {
     tower.messageNextAt = Math.max(tower.messageNextAt, b.clock);
     return;
   }
   while (tower.messageNextAt <= b.clock + 1e-8) {
-    const bearing = tower.messageAngle * Math.PI / 180 - Math.PI / 2;
-    const dx = Math.cos(bearing), dy = Math.sin(bearing);
     tower.flash = .12;
-    tower.messageFlashAngle = bearing;
-    b.projectiles.push({
-      x: tower.x + dx * .34, y: tower.y + dy * .34,
-      dx, dy, speed: tier.speed, size: 19, distanceLeft: tier.flightRange,
-      damage: tier.damage, weapon: tower.weapon, hitFeedback: tower.weapon.hitFeedback,
-      bornAt: tower.messageNextAt,
-      message: { level: tower.level, stun: tier.stun, radius: tier.splashRadius,
-        damage: tier.splashDamage, splashStun: tier.splashStun },
-    });
-    tower.messageAngle = (tower.messageAngle + 360 / tier.directions) % 360;
-    tower.messageNextAt += tier.cycle / tier.directions;
+    tower.messageFlashDirections = tier.directions;
+    for (let direction = 0; direction < tier.directions; direction++) {
+      const bearing = direction * Math.PI * 2 / tier.directions - Math.PI / 2;
+      const dx = Math.cos(bearing), dy = Math.sin(bearing);
+      b.projectiles.push({
+        x: tower.x + dx * .34, y: tower.y + dy * .34,
+        dx, dy, speed: tier.speed, size: 19,
+        damage: tier.damage, weapon: tower.weapon, hitFeedback: tower.weapon.hitFeedback,
+        bornAt: tower.messageNextAt,
+        message: { level: tower.level, stun: tier.stun, radius: tier.splashRadius,
+          damage: tier.splashDamage, splashStun: tier.splashStun },
+      });
+    }
+    tower.messageNextAt += tier.cycle;
   }
 }
 
 function stunEnemy(b, enemy, duration) {
-  if (!isAlive(enemy) || enemy.kind === 'obstacle') return;
-  enemy.stunUntil = Math.max(enemy.stunUntil ?? 0, b.clock + duration);
+  if (!isAlive(enemy) || enemy.kind === 'obstacle' || (enemy.stunUntil ?? 0) > b.clock) return;
+  // Hits still deal damage during stun, but cannot refresh, extend or queue its duration.
+  enemy.stunUntil = b.clock + duration;
 }
 
 function hitMessage(b, target, shot, x, y, reactions) {
