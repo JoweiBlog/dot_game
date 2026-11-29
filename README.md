@@ -30,6 +30,7 @@ npm run fonts:subset -- /path/to/original-fonts
 | `assets/scripts/battle/` | 不依赖引擎的战斗规则与台词状态逻辑，唯一源码 |
 | `assets/scripts/config/` | 关卡地图与路线配置 |
 | `assets/scripts/presentation/` | Cocos 场景入口、绘制和界面表现 |
+| `assets/scripts/ui/` | 界面布局与按钮边缘避让 |
 | `assets/scripts/debug/` | 开发验证场景逻辑 |
 | `assets/resources/` | 当前动态加载的运行资源和字体 |
 | `settings/` | Cocos 工程配置 |

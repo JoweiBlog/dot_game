@@ -9,6 +9,7 @@ import {
 } from '../battle/battle.js';
 import { cols, entrances, goal, key, paths, rows } from '../config/level-one.js';
 import { DEV } from 'cc/env';
+import { weaponActionLayout } from '../ui/weapon-action-layout.js';
 import { createMessageStormCase } from '../debug/message-storm-case.js';
 import { EnemySpeechBubble } from './EnemySpeechBubble';
 
@@ -1174,16 +1175,14 @@ export class OfficeBattle extends Component {
     if (this.selected?.type === 'tower' && this.active()) {
       const selected = this.selected;
       const next = selected.type === 'tower' && selected.weapon.levels[selected.level + 1];
-      const menuWidth = next ? actionWidth * 2 + actionGap : actionWidth;
-      const center = left + (selected.x + selected.w / 2) * cell;
-      const x = Math.max(left + 4, Math.min(center - menuWidth / 2, left + boardWidth - menuWidth - 4));
-      const objectTop = top + selected.y * cell;
-      const preferredY = objectTop >= top + actionHeight + 7
-        ? objectTop - actionHeight - 5 : objectTop + selected.h * cell + 5;
-      const y = Math.min(preferredY, top + boardHeight - actionHeight - 4);
-      this.objectAction('remove', removalRefund(selected), x, y, canRemove(this.battle, selected),
+      const layout = weaponActionLayout({
+        x: left + selected.x * cell, y: top + selected.y * cell,
+        w: selected.w * cell, h: selected.h * cell,
+      }, { left: left + 4, right: left + boardWidth - 4, top: 48, bottom: top + boardHeight - 4 },
+      { width: actionWidth, height: actionHeight, gap: actionGap });
+      this.objectAction('remove', removalRefund(selected), layout.remove.x, layout.remove.y, canRemove(this.battle, selected),
         () => { if (clear(this.battle, selected)) this.selected = null; });
-      if (next) this.objectAction('upgrade', next.cost, x + actionWidth + actionGap, y, balance >= next.cost,
+      if (next) this.objectAction('upgrade', next.cost, layout.upgrade.x, layout.upgrade.y, balance >= next.cost,
         () => upgrade(this.battle, selected));
     }
     if (phase === 'won' || phase === 'lost') this.drawResult(phase === 'won');
