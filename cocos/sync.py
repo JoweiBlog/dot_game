@@ -9,7 +9,7 @@ repo = project.parent
 scripts = project / "assets/scripts/shared"
 art = project / "assets/resources/office"
 scripts.mkdir(parents=True, exist_ok=True)
-for module in ("level-one", "battle", "enemy-dialogue"):
+for module in ("level-one", "battle", "enemy-dialogue", "message-storm-case"):
     source = (repo / "src" / f"{module}.mjs").read_text(encoding="utf-8")
     (scripts / f"{module}.js").write_text(source.replace(".mjs'", ".js'"), encoding="utf-8")
 
@@ -34,6 +34,7 @@ groups = {
     **{f"weapons/projector/v{level}/topdown": projector_frames for level in range(1, 4)},
     **{f"weapons/coffee-machine/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
     **{f"weapons/shredder/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
+    **{f"weapons/message-storm/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
     **{f"weapons/paperclip/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
     **{f"weapons/stamp-cannon/v{level}/topdown": ("idle-open",) for level in range(1, 4)},
 }

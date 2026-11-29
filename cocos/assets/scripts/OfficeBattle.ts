@@ -8,6 +8,8 @@ import {
   selectPriorityTarget, startWave, targetCenter, tick, upgrade, waves, weapons,
 } from './shared/battle.js';
 import { cols, entrances, goal, key, paths, rows } from './shared/level-one.js';
+import { DEV } from 'cc/env';
+import { createMessageStormCase } from './shared/message-storm-case.js';
 import { EnemySpeechBubble } from './EnemySpeechBubble';
 
 const width = 1120;
@@ -20,7 +22,7 @@ const boardHeight = rows * cell;
 const step = 1 / 60;
 const shelf = { x: 24, y: 577, w: 1072, h: 45, cardWidth: 172, pitch: 184 };
 const shelfWeapons = [
-  weapons.stapler, weapons.projector, weapons.coffeeMachine, weapons.shredder, weapons.stampCannon, weapons.paperclip,
+  weapons.stapler, weapons.projector, weapons.coffeeMachine, weapons.shredder, weapons.stampCannon, weapons.paperclip, weapons.messageStorm,
 ];
 const shelfContentWidth = (shelfWeapons.length - 1) * shelf.pitch + shelf.cardWidth;
 const shelfInset = Math.max(0, (shelf.w - shelfContentWidth) / 2);
@@ -72,10 +74,10 @@ const assets = new Set([
 for (const { weapon } of inventory) {
   const { hitFeedback, levels } = weapon;
   for (const level of levels) {
-    const poses = ('coffee' in weapon || 'paper' in weapon || 'stamp' in weapon || 'chain' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
+    const poses = ('coffee' in weapon || 'paper' in weapon || 'stamp' in weapon || 'chain' in weapon || 'message' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
     for (const pose of poses)
       assets.add(towerArt(level.art, pose));
-    if (!('beam' in weapon) && !('coffee' in weapon) && !('paper' in weapon) && !('stamp' in weapon) && !('chain' in weapon)) assets.add(level.art + '/projectile-staple');
+    if (!('beam' in weapon) && !('coffee' in weapon) && !('paper' in weapon) && !('stamp' in weapon) && !('chain' in weapon) && !('message' in weapon)) assets.add(level.art + '/projectile-staple');
   }
   if (hitFeedback.impactArt) assets.add(hitFeedback.impactArt);
   for (const pose of hitFeedback.reactionFrames) {
@@ -94,6 +96,7 @@ const mouseId = -1;
 @_decorator.ccclass('OfficeBattle')
 export class OfficeBattle extends Component {
   private battle = newBattle();
+  private weaponCase = false;
   private selected: any = null;
   private drag: Point | null = null;
   private dragWeapon: (typeof inventory)[number]['weapon'] | null = null;
@@ -129,6 +132,15 @@ export class OfficeBattle extends Component {
   private usedLabels = new Set<string>();
 
   async start() {
+    if (DEV && typeof location !== 'undefined') {
+      const query = new URLSearchParams(location.search);
+      if (query.get('weaponCase') === 'messageStorm') {
+        const level = Math.max(0, Math.min(2, Math.floor(Number(query.get('level') ?? 1) || 1) - 1));
+        const type = query.get('enemy') === 'blame-shifter' ? 'blame-shifter' : 'office-worker';
+        this.battle = createMessageStormCase(level, type);
+        this.weaponCase = true;
+      }
+    }
     view.setDesignResolutionSize(width, height, ResolutionPolicy.SHOW_ALL);
     this.root = this.child(this.node, 'OfficeBattle');
     this.root.getComponent(UITransform)!.setContentSize(width, height);
@@ -474,6 +486,62 @@ export class OfficeBattle extends Component {
     }
   }
 
+  private drawMessageBubble(g: Graphics, screenX: number, screenY: number, size: number, alpha: number) {
+    const x = screenX - width / 2, y = height / 2 - screenY;
+    g.roundRect(x - size / 2, y - size * .34, size, size * .68, size * .17);
+    g.fillColor = new Color(240, 255, 246, 245 * alpha);
+    g.fill();
+    g.moveTo(x - size * .28, y - size * .25);
+    g.lineTo(x - size * .36, y - size * .54);
+    g.lineTo(x, y - size * .26);
+    g.close();
+    g.fill();
+    g.lineWidth = Math.max(1, size * .07);
+    g.strokeColor = new Color(84, 72, 123, 220 * alpha);
+    for (let i = 0; i < 2; i++) {
+      const yy = y + size * (.13 - i * .21);
+      g.moveTo(x - size * .28, yy);
+      g.lineTo(x + size * .20, yy);
+    }
+    g.stroke();
+    g.circle(x + size * .4, y + size * .29, size * .15);
+    g.fillColor = new Color(249, 117, 105, 255 * alpha);
+    g.fill();
+  }
+
+  private drawMessageStun(g: Graphics, x: number, y: number, left: number, time: number) {
+    const alpha = Math.min(1, left / .15);
+    for (let i = 0; i < 3; i++) {
+      const angle = time * 3 + i * Math.PI * 2 / 3;
+      this.drawMessageBubble(g, x + Math.cos(angle) * 17, y + Math.sin(angle) * 5, 10, alpha);
+    }
+  }
+
+  private drawMessageBurst(g: Graphics, screenX: number, screenY: number, radius: number, level: number, age: number) {
+    const x = screenX - width / 2, y = height / 2 - screenY;
+    const alpha = 1 - age;
+    const reach = radius > 0 ? radius * cell : 10 + level * 3;
+    if (age < .2) this.drawMessageBubble(g, screenX, screenY, 18 + age * 90, 1 - age / .2);
+    const r = reach * Math.min(1, age * 2.4);
+    g.circle(x, y, Math.max(1, r));
+    g.lineWidth = (radius > 0 ? 5 : 3) * alpha + 1;
+    g.strokeColor = new Color(245, 255, 255, 235 * alpha);
+    g.stroke();
+    g.circle(x, y, Math.max(1, r * .88));
+    g.fillColor = new Color(220, 248, 243, 45 * alpha);
+    g.fill();
+    const count = radius > 0 ? 12 : 5;
+    for (let i = 0; i < count; i++) {
+      const a = i * Math.PI * 2 / count + level * .4;
+      const distance = (8 + reach * age) * (i % 2 ? 1 : .75);
+      const px = x + Math.cos(a) * distance, py = y + Math.sin(a) * distance;
+      g.circle(px, py, (2 + i % 3) * alpha + .5);
+      g.lineWidth = 1.2;
+      g.strokeColor = new Color(250, 255, 255, 230 * alpha);
+      g.stroke();
+    }
+  }
+
   private drawPaperclipArc(g: Graphics, effect: any) {
     const age = effect.total - effect.left;
     const alpha = Math.max(0, 1 - Math.max(0, age - effect.hold) / (effect.total - effect.hold));
@@ -662,6 +730,12 @@ export class OfficeBattle extends Component {
     this.controls.length = 0;
     this.objectHits.length = 0;
     this.usedLabels.clear();
+    if (this.weaponCase) {
+      const metrics = battle.enemies.map((enemy, index) =>
+        (index + 1) + ':' + enemy.hp + '/' + Math.max(0, (enemy.stunUntil ?? 0) - battle.clock).toFixed(2));
+      this.label(this.textLayer, 'weapon-case',
+        '开发验证 生命/眩晕秒  ' + metrics.join('   ') + '   时间 ' + battle.clock.toFixed(2), 560, 62, 14);
+    }
     const entities: Entity[] = [];
     const transients: Entity[] = [];
     for (const stain of battle.coffeeStains) {
@@ -694,7 +768,7 @@ export class OfficeBattle extends Component {
       const dip = idle >= .82 && idle < 1.04;
       let pose = tower.fire > .15 ? 'fire-windup' : tower.fire > .1 ? 'fire-release'
         : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
-      if (tower.weapon.paper || tower.weapon.stamp || tower.weapon.chain) pose = 'idle-open';
+      if (tower.weapon.paper || tower.weapon.stamp || tower.weapon.chain || tower.weapon.message) pose = 'idle-open';
       if (tower.weapon.coffee) {
         pose = 'idle-open';
         const pressure = tower.fire > 0 ? 1 - tower.fire / tower.weapon.coffee.windup : 0;
@@ -709,7 +783,7 @@ export class OfficeBattle extends Component {
       }
       const art = towerArt(tower.weapon.levels[tower.level].art, pose);
       let idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
-      const direction = Math.atan2(tower.aimY, tower.aimX);
+      const direction = tower.weapon.message ? 0 : Math.atan2(tower.aimY, tower.aimX);
       const kick = tower.weapon.chain ? tower.flash / .14 * 4 : tower.weapon.stamp ? tower.flash / .18 * 7 : tower.weapon.paper ? tower.flash / .16 * 4 : 0;
       if (tower.weapon.chain) idleSway = Math.sin(time * 4) * 1.2;
       if (tower.weapon.stamp) idleSway = Math.sin(time * 3) * 1.3;
@@ -722,9 +796,19 @@ export class OfficeBattle extends Component {
         overlay.fillColor = new Color(130, 255, 205, 255 * pulse);
         overlay.fill();
       }
+      if (tower.weapon.message) {
+        const pulse = .35 + .15 * Math.sin(time * 4);
+        this.drawMessageBubble(overlay, x + 14, y - 19 - Math.sin(time * 3), 5 + pulse * 2, pulse);
+        if (tower.flash > 0) {
+          const a = tower.messageFlashAngle;
+          overlay.circle(x - width / 2 + Math.cos(a) * 20, height / 2 - y - Math.sin(a) * 20, 3 + tower.flash * 20);
+          overlay.fillColor = new Color(220, 255, 247, 255 * tower.flash / .12);
+          overlay.fill();
+        }
+      }
       // Keep the base and body at the same depth while recoil moves the sprite.
       entities.push({ art: towerBase, x, y, w: cell, h: cell });
-      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick, w: cell, h: cell, depthY: y,
+      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick - (tower.weapon.message ? 2 + Math.sin(time * 3) : 0), w: cell, h: cell, depthY: y,
         angle: -direction * 180 / Math.PI + idleSway, object: tower });
     }
     let speechCount = 0;
@@ -740,8 +824,13 @@ export class OfficeBattle extends Component {
         const frame = Math.min(reactionFrames.length - 1, Math.floor(progress * reactionFrames.length));
         pose = reactionFrames[frame] ?? walk;
       }
+      if ((enemy.stunUntil ?? 0) > battle.clock) {
+        pose = 'hit-light';
+        this.drawMessageStun(overlay, x, y - 61, enemy.stunUntil - battle.clock, this.visualTime);
+      }
       const art = enemyArt(enemy.type) + pose;
-      entities.push({ art, x, y, w: 67, h: 62, anchor: 352 / 384, facing: enemy.facing, object: enemy });
+      entities.push({ art, x, y, w: 67, h: 62, anchor: 352 / 384, facing: enemy.facing, object: enemy,
+        angle: (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
       this.healthBar(overlay, x, y - 55, enemy.hp, enemy.stats.hp, enemyHealth);
       if (enemy.speech.text && enemy.speech.until > battle.clock) {
         const bubble = this.speechPool[speechCount] ??= new EnemySpeechBubble(
@@ -755,6 +844,17 @@ export class OfficeBattle extends Component {
     }
     for (let i = speechCount; i < this.speechPool.length; i++) this.speechPool[i].node.active = false;
     for (const shot of battle.projectiles) {
+      if (shot.message) {
+        this.drawMessageBubble(overlay, centerX(shot.x), centerY(shot.y) - 12,
+          shot.size * (1 + .04 * Math.sin(this.visualTime * 18)), 1);
+        for (let i = 1; i <= 3; i++) {
+          overlay.circle(centerX(shot.x) - width / 2 - shot.dx * i * 6,
+            height / 2 - centerY(shot.y) + 12 + shot.dy * i * 6, 3 - i * .5);
+          overlay.fillColor = new Color(205, 255, 240, 120 - i * 25);
+          overlay.fill();
+        }
+        continue;
+      }
       transients.push({ art: shot.art, x: centerX(shot.x), y: centerY(shot.y),
         w: shot.size, h: shot.size, angle: shot.angle });
     }
@@ -782,6 +882,8 @@ export class OfficeBattle extends Component {
           this.box(overlay, x - effect.size / 2, y - 1, effect.size, 2, new Color(165, 246, 255, 230 * alpha));
           this.box(overlay, x - 1, y - effect.size / 3, 2, effect.size * 2 / 3, new Color(240, 255, 255, 225 * alpha));
         }
+      } else if (effect.type === 'message-burst') {
+        this.drawMessageBurst(overlay, x, y - 12, effect.radius, effect.level, 1 - alpha);
       } else if (effect.type === 'paperclip-arc') {
         this.drawPaperclipArc(overlay, effect);
       } else if (effect.type === 'stamp-blast') {

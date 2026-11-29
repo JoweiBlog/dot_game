@@ -11,3 +11,7 @@
 - [敌人受击表现规范](../../docs/plans/combat-hit-reactions.md)记录同帧命中、动作保护期与持续效果的展示规则。
 
 运行 `python -B cocos/sync.py` 将运行所需的素材同步到 Cocos。清洁玻璃源图在 `assets/office-v3/glass-clean.png`。首关设计参考保留在 `prototype/ui/`，包括构图原稿和编号网格。
+
+## 消息风暴聊天图标
+
+`weapons/message-storm/v1…v3/topdown/idle-open.png` 为原创程序绘制的三级聊天图标，448 × 448 透明画布，无外部品牌资源。使用 Pillow 运行 `python assets/office-kit/generate_message_storm.py` 可重建，再执行 `python cocos/sync.py` 同步。机身不追踪转向；发射气泡、白色气浪、破泡粒子和眩晕头顶消息框由 Cocos Graphics 实时绘制。完整规格见[消息风暴](../../docs/plans/message-storm.md)。

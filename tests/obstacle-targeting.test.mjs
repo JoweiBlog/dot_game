@@ -3,7 +3,7 @@ import test from 'node:test';
 import { newBattle, selectPriorityTarget, tick, weapons } from '../src/battle.mjs';
 
 for (const weapon of Object.values(weapons)) {
-  test(`${weapon.name} locks a selected obstacle when its footprint reaches the range`, () => {
+  test(`${weapon.name} ${weapon.message ? 'does not trigger on furniture alone' : 'locks a selected obstacle when its footprint reaches the range'}`, () => {
     const { range } = weapon.levels[0];
     for (const gap of [-.01, .01]) {
       const battle = newBattle();
@@ -18,7 +18,7 @@ for (const weapon of Object.values(weapons)) {
       assert.ok(selectPriorityTarget(battle, obstacle));
       for (let frame = 0; frame < 100; frame++) tick(battle, .01);
 
-      assert.equal(obstacle.hp < 100, gap < 0, `gap from circle to footprint: ${gap}`);
+      assert.equal(obstacle.hp < 100, !weapon.message && gap < 0, `gap from circle to footprint: ${gap}`);
     }
   });
 }

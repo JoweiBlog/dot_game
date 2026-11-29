@@ -21,3 +21,7 @@
 ## 新武器开发与验收
 
 新增或迭代武器按[武器建设与验收规范](../docs/standards/weapon-development.md)执行，并在[武器模板](../docs/templates/weapon-design-and-acceptance.md)中记录逐条 case。浏览器必须验证正常部署流程、三级攻击与数据、各敌人类型、暂停/恢复和重开等场景；H5 构建、微信开发者工具与真机的验收状态分别记录。当前参数允许是未平衡的临时值，但运行时结算必须与设计一致。
+
+### 消息风暴开发验证入口
+
+Creator 开发预览可使用 `http://localhost:7456/?weaponCase=messageStorm&level=1&enemy=office-worker`。`level` 可取 1/2/3，`enemy` 可取 `office-worker` / `blame-shifter`。该入口由 `DEV` 条件启用；正式构建不启用。固定场景保留正式规则与渲染，放置 3 个初始生命 100、移速 0 的目标，用顶部开发信息核对生命和眩晕秒数。它用于隔离数据与动效，不替代正常游戏的部署和升级流程验收。重载页面重置场景。完整设计与验收状态见[消息风暴](../docs/plans/message-storm.md)。
