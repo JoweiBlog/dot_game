@@ -36,7 +36,7 @@
 
 地面污渍绘制在道路上方、角色下方。脚边反馈放在战斗反馈层，液滴和液丝保持低位。
 
-机身、溅射、地面污渍和脚下湿痕的首版视觉方向见[素材概念稿](../../assets/office-kit/weapons/coffee-machine/concept-v1.png)。沿用[武器朝向与动画素材规范](weapon-art.md)。
+机身、溅射、地面污渍和脚下湿痕的首版视觉方向见[素材概念稿](../../art-source/office-kit/weapons/coffee-machine/concept-v1.png)。沿用[武器朝向与动画素材规范](weapon-art.md)。
 
 地图 1 已接入三级待机机身，武器栏与拖拽预览共用 V1 帧。蒸汽、喷射、积液和脚边反馈由 Cocos Graphics 绘制。
 

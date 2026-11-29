@@ -26,7 +26,7 @@
 
 ## 素材来源
 
-三级 PNG 位于 `assets/office-kit/weapons/paperclip/v1…v3/topdown/idle-open.png`，由内置 ImageGen 生成三级横排透明素材后提取成 448 × 448 帧，保留透明通道；同步到 Cocos resources。提示词如下：
+三级 PNG 位于 `art-source/office-kit/weapons/paperclip/v1…v3/topdown/idle-open.png`，由内置 ImageGen 生成三级横排透明素材后提取成 448 × 448 帧，保留透明通道；同步到 Cocos resources。提示词如下：
 
 > Use case: stylized-concept. Asset type: production game sprite sheet for an office tower-defense game. Create THREE separate upgrade tiers of one compact PAPERCLIP LAUNCHER office machine in ONE horizontal row, equal square cells, generous transparent spacing. True orthographic top-down view, NO perspective, all barrels point RIGHT. Painterly tactile 2D sprites, bold silhouette readable at 48 pixels, soft modeled highlights. Each body centered identically, same approximate scale. V1 cream and teal compact desktop feeder, visible silver nested paperclip in top tray, one short right-facing electromagnetic launch rail. V2 brass trim, two cyan coils along a stronger right-facing rail, larger paperclip tray. V3 dark teal body, brass trim, three cyan coils and bright small cyan front lens, silver paperclips in tray. Clear office stationery identity. No wooden base (added separately in game), no letters, no labels, no numbers, no shadows outside body, no effects outside sprite, no characters. Fully transparent background. Wide 1536x1024 composition with each machine occupying only its own equal third, horizontally aligned centers, each sprite within central 75 percent width of its cell.
 

@@ -1,19 +1,13 @@
-"""Copy the shared battle rules and selected artwork into the Creator project."""
+"""Copy selected source artwork into the Creator project; game rules are used directly."""
 from pathlib import Path
 from shutil import copyfile
 from PIL import Image
 from bake_road import bake_road
 
-project = Path(__file__).resolve().parent
-repo = project.parent
-scripts = project / "assets/scripts/shared"
-art = project / "assets/resources/office"
-scripts.mkdir(parents=True, exist_ok=True)
-for module in ("level-one", "battle", "enemy-dialogue", "message-storm-case"):
-    source = (repo / "src" / f"{module}.mjs").read_text(encoding="utf-8")
-    (scripts / f"{module}.js").write_text(source.replace(".mjs'", ".js'"), encoding="utf-8")
+repo = Path(__file__).resolve().parent.parent
+art = repo / "assets/resources/office"
 
-kit = repo / "assets/office-kit"
+kit = repo / "art-source/office-kit"
 stapler_frames = ("idle-open", "idle-dip", "fire-windup", "fire-release", "fire-recover")
 projector_frames = ("idle-open", "idle-glow", "charge", "fire")
 groups = {
@@ -54,12 +48,12 @@ for name in ("desk-single", "desk-double"):
 
 hud = art / "hud"
 for name, folder in (("logo", "ui"), ("impact", "sprites"), ("mover", "sprites")):
-    copyfile(repo / "assets" / folder / f"{name}.png", hud / f"{name}.png")
+    copyfile(repo / "art-source" / folder / f"{name}.png", hud / f"{name}.png")
 
 bake_road(repo, kit / "road/weave-charcoal.png", art / "road/office-route-woven.png")
 
 # Keep the clean window header and glass sides outside the playable map.
-with Image.open(repo / "assets/office-v3/glass-clean.png") as frame:
+with Image.open(repo / "art-source/office-v3/glass-clean.png") as frame:
     xs = (0, 60, frame.width - 60, frame.width)
     ys = (0, 97, frame.height - 53)
     for row, col in ((0, 0), (0, 1), (0, 2), (1, 0), (1, 2)):

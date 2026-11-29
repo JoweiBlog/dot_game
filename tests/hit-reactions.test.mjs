@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newBattle, rules, startWave, tick, weapons } from '../src/battle.mjs';
+import { newBattle, rules, startWave, tick, weapons } from '../assets/scripts/battle/battle.js';
 
 test('same-frame hits pick the strongest reaction, then protect for one second after it ends', () => {
   const battle = newBattle();

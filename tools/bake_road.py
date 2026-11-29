@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageOps
 def bake_road(repo: Path, texture: Path, output: Path):
     cols, rows, paths = json.loads(check_output(
         ["node", "--input-type=module", "-e",
-         "import { cols, rows, paths } from './src/level-one.mjs';"
+         "import { cols, rows, paths } from './assets/scripts/config/level-one.js';"
          "console.log(JSON.stringify([cols, rows, paths]));"],
         cwd=repo, text=True,
     ))

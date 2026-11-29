@@ -6,10 +6,10 @@ import {
 import {
   beamArea, canPlace, canRemove, clear, clockOut, coffeeSlow, newBattle, place, removalRefund, rules,
   selectPriorityTarget, startWave, targetCenter, tick, upgrade, waves, weapons,
-} from './shared/battle.js';
-import { cols, entrances, goal, key, paths, rows } from './shared/level-one.js';
+} from '../battle/battle.js';
+import { cols, entrances, goal, key, paths, rows } from '../config/level-one.js';
 import { DEV } from 'cc/env';
-import { createMessageStormCase } from './shared/message-storm-case.js';
+import { createMessageStormCase } from '../debug/message-storm-case.js';
 import { EnemySpeechBubble } from './EnemySpeechBubble';
 
 const width = 1120;

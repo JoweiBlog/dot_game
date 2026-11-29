@@ -1,4 +1,0 @@
-{
-  "extends": "./temp/tsconfig.cocos.json",
-  "compilerOptions": { "allowJs": true, "checkJs": false, "strict": false }
-}

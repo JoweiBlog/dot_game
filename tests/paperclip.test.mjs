@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newBattle, tick, weapons, selectPriorityTarget, upgrade, clear } from '../src/battle.mjs';
+import { newBattle, tick, weapons, selectPriorityTarget, upgrade, clear } from '../assets/scripts/battle/battle.js';
 
-import { createDialogue } from '../src/enemy-dialogue.mjs';
+import { createDialogue } from '../assets/scripts/battle/enemy-dialogue.js';
 
 const weapon = weapons.paperclip;
 function setup(xs, level = 0) {

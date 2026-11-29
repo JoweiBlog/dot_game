@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { coffeeSlow, newBattle, rules, startWave, tick, weapons } from '../src/battle.mjs';
+import { coffeeSlow, newBattle, rules, startWave, tick, weapons } from '../assets/scripts/battle/battle.js';
 
 function battleWithStains(highTierAge) {
   const battle = newBattle();

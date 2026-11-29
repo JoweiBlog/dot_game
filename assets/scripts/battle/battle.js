@@ -7,7 +7,7 @@ import {
   key,
   footprint,
   createLevelTiles,
-} from './level-one.js';
+} from '../config/level-one.js';
 import { createDialogue, updateDialogue } from './enemy-dialogue.js';
 
 const staplerArt = 'weapons/stapler';
@@ -186,7 +186,7 @@ export function newBattle() {
   const tiles = createLevelTiles();
   return {
     tiles,
-    obstacles: [...new Set(tiles.values())].filter(tile => tile?.kind === 'obstacle'),
+    obstacles: Array.from(new Set(tiles.values())).filter(tile => tile?.kind === 'obstacle'),
     gold: rules.gold,
     lives: rules.lives,
     enemies: [],
@@ -495,7 +495,7 @@ function hitEnemy(b, target, { weapon, damage, hitFeedback }, x, y, reactions) {
 function playHitReactions(b, reactions) {
   for (const [enemy, { byWeapon }] of reactions) {
     if (enemy.hp <= 0) continue;
-    const choices = [...byWeapon.values()];
+    const choices = Array.from(byWeapon.values());
     const index = choices.length === 1 ? 0 : Math.floor(Math.random() * choices.length);
     enemy.hitFeedback = choices[index];
     enemy.hit = enemy.hitFeedback.reactionDuration;

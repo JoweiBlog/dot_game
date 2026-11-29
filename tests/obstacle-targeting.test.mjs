@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newBattle, selectPriorityTarget, tick, weapons } from '../src/battle.mjs';
+import { newBattle, selectPriorityTarget, tick, weapons } from '../assets/scripts/battle/battle.js';
 
 for (const weapon of Object.values(weapons)) {
   test(`${weapon.name} ${weapon.message ? 'does not trigger on furniture alone' : 'locks a selected obstacle when its footprint reaches the range'}`, () => {

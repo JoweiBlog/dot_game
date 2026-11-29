@@ -7,8 +7,8 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
-project = Path(__file__).resolve().parent
-repo = project.parent
+repo = Path(__file__).resolve().parent.parent
+project = repo
 sources = Path(sys.argv[1])
 target = project / "assets/resources/office/fonts"
 target.mkdir(parents=True, exist_ok=True)
@@ -35,9 +35,9 @@ def write_font(font, filename, family, style, chars):
 
 
 ui_sources = (
-    project / "assets/scripts/OfficeBattle.ts",
-    repo / "src/battle.mjs",
-    repo / "src/enemy-dialogue.mjs",
+    project / "assets/scripts/presentation/OfficeBattle.ts",
+    repo / "assets/scripts/battle/battle.js",
+    repo / "assets/scripts/battle/enemy-dialogue.js",
 )
 ui_text = "\n".join(path.read_text(encoding="utf-8") for path in ui_sources)
 chinese = "".join(sorted(set(re.findall(r"[\u3400-\u9fff]", ui_text))))

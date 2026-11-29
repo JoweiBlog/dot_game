@@ -1,6 +1,6 @@
 // Deterministic browser fixture. Called only from a DEV-gated preview URL.
-import { newBattle, place, upgrade, weapons } from './battle.mjs';
-import { createDialogue } from './enemy-dialogue.mjs';
+import { newBattle, place, upgrade, weapons } from '../battle/battle.js';
+import { createDialogue } from '../battle/enemy-dialogue.js';
 
 export function createMessageStormCase(level = 0, type = 'office-worker') {
   const battle = newBattle();

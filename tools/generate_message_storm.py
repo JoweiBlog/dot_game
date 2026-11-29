@@ -3,7 +3,7 @@ from pathlib import Path
 from math import sin, cos, tau
 from PIL import Image, ImageDraw
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parent.parent / "art-source/office-kit"
 for level in range(3):
     image = Image.new('RGBA', (896, 896))
     g = ImageDraw.Draw(image)

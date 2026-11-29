@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newBattle, tick, weapons, selectPriorityTarget, upgrade, clear, place, removalRefund } from '../src/battle.mjs';
-import { createDialogue } from '../src/enemy-dialogue.mjs';
+import { newBattle, tick, weapons, selectPriorityTarget, upgrade, clear, place, removalRefund } from '../assets/scripts/battle/battle.js';
+import { createDialogue } from '../assets/scripts/battle/enemy-dialogue.js';
 
 const weapon = weapons.messageStorm;
 function enemy(x = 2, type = 'office-worker', speed = 0) {
