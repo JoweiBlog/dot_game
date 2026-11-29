@@ -1,6 +1,10 @@
 # 滴！下班
 
-横屏办公室塔防，使用 Cocos Creator 构建 H5 和微信小游戏。布置设备、击破障碍物，守住自己的工位到打卡。
+快下班了，老板临时找你、同事求助、产品说需求“只改一点”，临时会议也来了。
+
+《滴！下班》是一款以国内职场日常为背景的横屏办公室塔防游戏。把这些阻碍下班的人和事化为有鲜明外形、台词和行为的敌人：甩锅同事真的会把锅抛给队友。玩家部署办公用品、软件与职场意象化成的武器，拦住加班的由头，守住自己的时间，最终打卡：“滴！准时下班。”
+
+使用 Cocos Creator 构建 H5 和微信小游戏。完整背景、核心体验与各阶段设计依据见[游戏方向](docs/plans/game-direction.md)。
 
 ## 打开与运行
 
@@ -45,7 +49,8 @@ npm run fonts:subset -- /path/to/original-fonts
 
 - [运行、操作、字体与双端构建](docs/architecture/running-the-game.md)
 - [目录迁移验收记录](docs/architecture/directory-migration.md)
-- [当前首关与双端执行计划](docs/plans/h5-mvp.md)
+- [全部武器、敌人与关卡方案索引](docs/plans/README.md)
+- [第一关设计与验收](docs/plans/level-one.md)
 - [武器建设与验收规范](docs/standards/weapon-development.md)
 - [武器设计与验收模板](docs/templates/weapon-design-and-acceptance.md)
 - [武器索敌与障碍物](docs/plans/targeting-and-obstacles.md)

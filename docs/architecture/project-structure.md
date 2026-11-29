@@ -37,7 +37,7 @@
 
 ## 文档与测试
 
-`docs/architecture/` 存工程结构和运行流程；`docs/standards/` 存开发约束；`docs/plans/` 存玩法设计和验收；`docs/templates/` 存模板。根 README 是统一入口。历史验收中的旧副本核对是历史事实，不代表当前仍存在两份源码。
+`docs/architecture/` 存工程结构和运行流程；`docs/standards/` 存开发约束；`docs/plans/` 存玩法设计和验收；`docs/templates/` 存模板。根 README 是统一入口。玩法按每把武器、每类敌人、每个关卡维护单个主文档，映射见[方案索引](../plans/README.md)；对象的历史和验收不再拆文件，素材目录 README 仅保留入口。历史验收中的旧副本核对是历史事实，不代表当前仍存在两份源码。
 
 新增机制测试放 `tests/`，覆盖行为和边界；目录迁移要核对模块引用、场景组件 UUID、资源同步、文档链接、规则回归和 Creator 正常预览。预览、H5 构建和微信发布分开记录。
 

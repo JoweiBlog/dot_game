@@ -1,5 +1,15 @@
 # 项目工作约定
 
+## 游戏方向
+
+- 新增或迭代武器、敌人、关卡及流程前阅读 `docs/plans/game-direction.md`。以国内职场下班前的打断为背景，以准时下班为玩家目标；把熟悉的人物做派落实为外形、台词、可观察行为与玩家应对，不只改名或调整属性。
+- 对应对象的单个主文档应回答游戏方向中的共同检查项，区分候选设计、当前实现与实际验证；不因方向文档而宣称候选机制已实现。
+
+## 方案文档归属
+
+- 武器、敌人、关卡均按对象维护唯一主 Markdown 文档，入口和文件映射见 `docs/plans/README.md`。当前方案、参数、素材与表现、case、实际验收及历史迭代都写回该文件，不另建同对象的历史或验收方案 MD。
+- 共用规范独立维护；素材目录 README 只链接主文档。关卡负责出场组合，不重复维护武器与敌人完整属性。新对象先登记索引，更新已有对象先查索引。
+
 ## 新增或迭代武器
 
 - 开始工作前阅读 `docs/standards/weapon-development.md`，并结合 `docs/plans/targeting-and-obstacles.md`、`docs/plans/weapon-art.md`、`docs/plans/combat-hit-reactions.md`。
