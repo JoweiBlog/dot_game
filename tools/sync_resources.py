@@ -22,6 +22,7 @@ groups = {
     ),
     "enemies/blame-shifter": (
         "walk-01", "walk-02", "walk-03", "walk-04", "hit-01", "hit-light", "death-01", "death-02", "death-03",
+        "blame-warning", "blame-point", "blame-fail", "blame-point-02", "pan",
     ),
     **{group: ("projectile-staple",) for group in ("weapons/stapler", "weapons/stapler/v2", "weapons/stapler/v3")},
     **{f"{group}/topdown": stapler_frames for group in ("weapons/stapler", "weapons/stapler/v2", "weapons/stapler/v3")},

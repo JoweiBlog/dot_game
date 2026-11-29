@@ -49,6 +49,7 @@ npm run fonts:subset -- /path/to/original-fonts
 - [武器建设与验收规范](docs/standards/weapon-development.md)
 - [武器设计与验收模板](docs/templates/weapon-design-and-acceptance.md)
 - [武器索敌与障碍物](docs/plans/targeting-and-obstacles.md)
+- [甩锅侠设计与验收](docs/plans/blame-shifter.md)
 - [美术源素材说明](art-source/office-kit/README.md)
 
 H5 选择 Web Mobile 构建；微信小游戏选择对应平台构建并配置横屏与 AppID。两端验收分别记录，不以自动测试或 Creator 预览代替发布验收。

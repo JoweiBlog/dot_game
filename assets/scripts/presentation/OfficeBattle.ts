@@ -4,12 +4,13 @@ import {
   SpriteFrame, TTFFont, UITransform, Vec3, view,
 } from 'cc';
 import {
-  beamArea, canPlace, canRemove, clear, clockOut, coffeeSlow, newBattle, place, removalRefund, rules,
+  beamArea, blameRules, canPlace, canRemove, clear, clockOut, coffeeSlow, newBattle, place, removalRefund, rules,
   selectPriorityTarget, startWave, targetCenter, tick, upgrade, waves, weapons,
 } from '../battle/battle.js';
 import { cols, entrances, goal, key, paths, rows } from '../config/level-one.js';
 import { DEV } from 'cc/env';
 import { weaponActionLayout } from '../ui/weapon-action-layout.js';
+import { createBlameShifterCase } from '../debug/blame-shifter-case.js';
 import { createMessageStormCase } from '../debug/message-storm-case.js';
 import { EnemySpeechBubble } from './EnemySpeechBubble';
 
@@ -68,6 +69,7 @@ const assets = new Set([
   'props/entrance', 'props/goal',
   ...enemyPoses.map(pose => actor + pose),
   ...enemyPoses.map(pose => blameShifter + pose),
+  ...['blame-warning', 'blame-point', 'blame-point-02', 'blame-fail', 'pan'].map(pose => blameShifter + pose),
   ...['logo', 'coin', 'speech-body', 'speech-tail',
     'action-remove', 'action-upgrade'].map(name => 'hud/' + name),
   'glass-0-0', 'glass-0-1', 'glass-0-2', 'glass-1-0', 'glass-1-2',
@@ -98,6 +100,8 @@ const mouseId = -1;
 export class OfficeBattle extends Component {
   private battle = newBattle();
   private weaponCase = false;
+  private enemyCase = false;
+  private enemyCaseStop = '';
   private selected: any = null;
   private drag: Point | null = null;
   private dragWeapon: (typeof inventory)[number]['weapon'] | null = null;
@@ -135,7 +139,12 @@ export class OfficeBattle extends Component {
   async start() {
     if (DEV && typeof location !== 'undefined') {
       const query = new URLSearchParams(location.search);
-      if (query.get('weaponCase') === 'messageStorm') {
+      if (query.get('enemyCase') === 'blameShifter') {
+        this.battle = createBlameShifterCase(query.get('mode') ?? 'mixed', query.get('weapon') ?? 'stapler',
+          Math.max(0, Math.min(2, Math.floor(Number(query.get('level') ?? 1) || 1) - 1)));
+        this.enemyCase = true;
+        this.enemyCaseStop = query.get('stopAt') ?? '';
+      } else if (query.get('weaponCase') === 'messageStorm') {
         const level = Math.max(0, Math.min(2, Math.floor(Number(query.get('level') ?? 1) || 1) - 1));
         const type = query.get('enemy') === 'blame-shifter' ? 'blame-shifter' : 'office-worker';
         this.battle = createMessageStormCase(level, type);
@@ -227,6 +236,22 @@ export class OfficeBattle extends Component {
       while (this.elapsed >= step) {
         tick(this.battle, step);
         this.elapsed -= step;
+        if (this.enemyCase && this.enemyCaseStop) {
+          const shifter = this.battle.enemies.find(enemy => enemy.type === 'blame-shifter');
+          const launch = this.battle.blamePans.length > 0;
+          const contact = this.battle.effects.some(effect => effect.type === 'blame-contact');
+          const flight = this.battle.blamePans.some(pan => Math.hypot(pan.x - pan.fromX, pan.y - pan.fromY) >=
+            Math.max(.1, (Math.hypot(pan.target.x - pan.fromX, pan.target.y - pan.fromY) - .3) / 2));
+          if ((this.enemyCaseStop === 'launch' && launch) ||
+              ((this.enemyCaseStop === 'contact' || this.enemyCaseStop === 'pass') && contact) ||
+              (this.enemyCaseStop === 'flight' && flight) ||
+              (this.enemyCaseStop === 'hit' && shifter && shifter.hp < shifter.stats.hp) ||
+              (this.enemyCaseStop === 'down' && shifter === undefined)) {
+            this.paused = true;
+            this.enemyCaseStop = '';
+            break;
+          }
+        }
       }
     }
     if (!this.shelfGesture) {
@@ -737,6 +762,18 @@ export class OfficeBattle extends Component {
       this.label(this.textLayer, 'weapon-case',
         '开发验证 生命/眩晕秒  ' + metrics.join('   ') + '   时间 ' + battle.clock.toFixed(2), 560, 62, 14);
     }
+    if (this.enemyCase) {
+      this.box(this.controlsInk, 230, 49, 660, 24, new Color(29, 34, 43, 230));
+      const metrics = battle.enemies.map(enemy =>
+        (enemy.type === 'blame-shifter' ? '锅' : '员工') + ':' + enemy.hp +
+        (enemy.blamePan ? '/在途→' + (enemy.blamePan.target.spawnOrder + 1) : '/空闲'));
+      const text = '开发验证 ' + metrics.join('  ') + ' 在途锅 ' + battle.blamePans.length + ' 时间 ' + battle.clock.toFixed(2);
+      this.label(this.textLayer, 'enemy-case', text, 560, 62, 13);
+      if (DEV && game.canvas) {
+        game.canvas.setAttribute('aria-label', text);
+        game.canvas.setAttribute('data-enemy-case', this.paused ? 'paused' : 'running');
+      }
+    }
     const entities: Entity[] = [];
     const transients: Entity[] = [];
     for (const stain of battle.coffeeStains) {
@@ -822,6 +859,10 @@ export class OfficeBattle extends Component {
       if (slow > 0) this.drawCoffeeSteps(overlay, x, y, enemy.distance, enemy.facing, slow);
       const walk = 'walk-0' + (1 + Math.floor(enemy.distance * 11) % 4);
       let pose = walk;
+      if (enemy.blame && enemy.blamePan) {
+        pose = battle.clock - enemy.blame.startedAt < .06 ? 'blame-warning'
+          : Math.sin(this.visualTime * 9) > 0 ? 'blame-point' : 'blame-point-02';
+      }
       if (enemy.hit > 0 && enemy.hitFeedback) {
         const { reactionFrames, reactionDuration } = enemy.hitFeedback;
         const progress = 1 - enemy.hit / reactionDuration;
@@ -833,7 +874,7 @@ export class OfficeBattle extends Component {
         this.drawMessageStun(overlay, x, y - 61, enemy.stunUntil - battle.clock, this.visualTime);
       }
       const art = enemyArt(enemy.type) + pose;
-      entities.push({ art, x, y, w: 67, h: 62, anchor: 352 / 384, facing: enemy.facing, object: enemy,
+      entities.push({ art, x, y, w: enemy.type === 'blame-shifter' ? 72 : 67, h: 62, anchor: 352 / 384, facing: enemy.facing, object: enemy,
         angle: (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
       this.healthBar(overlay, x, y - 55, enemy.hp, enemy.stats.hp, enemyHealth);
       if (enemy.speech.text && enemy.speech.until > battle.clock) {
@@ -862,6 +903,16 @@ export class OfficeBattle extends Component {
       transients.push({ art: shot.art, x: centerX(shot.x), y: centerY(shot.y),
         w: shot.size, h: shot.size, angle: shot.angle });
     }
+    for (const pan of battle.blamePans) {
+      const distance = Math.hypot(pan.target.x - pan.fromX, pan.target.y - pan.fromY);
+      const remaining = Math.hypot(pan.target.x - pan.x, pan.target.y - pan.y);
+      const progress = Math.max(0, Math.min(1, (distance - remaining) / Math.max(.01, distance - .3)));
+      const lift = Math.sin(progress * Math.PI) * 22;
+      const px = centerX(pan.x), py = centerY(pan.y) - 23 - lift;
+      transients.push({ art: blameShifter + 'pan', x: px, y: py,
+        w: 43, h: 37, angle: (battle.clock - pan.bornAt) * 420 });
+
+    }
     for (const shell of battle.stampShells) {
       const progress = 1 - shell.left / shell.total;
       const x = centerX(shell.fromX + (shell.x - shell.fromX) * progress) - width / 2;
@@ -880,6 +931,11 @@ export class OfficeBattle extends Component {
       if (effect.type === 'down') {
         entities.push({ art: enemyArt(effect.enemyType) + 'death-03', x, y: y + 12, w: 67, h: 62, anchor: 352 / 384,
           facing: effect.facing, alpha: Math.min(1, effect.left / .24) });
+      } else if (effect.type === 'blame-contact') {
+        overlay.ellipse(x - width / 2, height / 2 - y + 24, 12 + 12 * (1 - alpha), 18 + 8 * (1 - alpha));
+        overlay.strokeColor = new Color(255, 182, 87, 240 * alpha);
+        overlay.lineWidth = 3;
+        overlay.stroke();
       } else if (effect.type === 'impact') {
         if (effect.art) transients.push({ art: effect.art, x, y, w: effect.size, h: effect.size, alpha });
         else {

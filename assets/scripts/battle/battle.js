@@ -139,11 +139,16 @@ export const weapons = {
 };
 export const enemyTypes = {
   'blame-shifter': {
-    hp: 151,
-    speed: 0.75,
+    hpMultiplier: 1.5,
     reward: 22,
   },
 };
+// Temporary gameplay values; not balance targets.
+export const blameRules = Object.freeze({ radius: 3, speed: 1.5, maxLifetime: 5 });
+export function enemyStats(type, wave) {
+  const special = enemyTypes[type];
+  return special ? { ...wave, ...special, hp: Math.ceil(wave.hp * special.hpMultiplier) } : wave;
+}
 export const waves = [
   {
     title: '第一批同事',
@@ -152,6 +157,7 @@ export const waves = [
     hp: 95,
     speed: 0.7,
     reward: 16,
+    roster: { 2: 'blame-shifter', 5: 'blame-shifter', 10: 'blame-shifter', 13: 'blame-shifter' },
   },
   {
     title: '第二批同事',
@@ -160,7 +166,7 @@ export const waves = [
     hp: 115,
     speed: 0.75,
     reward: 18,
-    roster: { 2: 'blame-shifter' },
+    roster: { 2: 'blame-shifter', 5: 'blame-shifter', 8: 'blame-shifter', 11: 'blame-shifter', 16: 'blame-shifter', 19: 'blame-shifter' },
   },
   {
     title: '最后一批同事',
@@ -169,6 +175,7 @@ export const waves = [
     hp: 145,
     speed: 0.8,
     reward: 22,
+    roster: { 2: 'blame-shifter', 5: 'blame-shifter', 8: 'blame-shifter', 11: 'blame-shifter', 18: 'blame-shifter', 21: 'blame-shifter', 24: 'blame-shifter', 27: 'blame-shifter' },
   },
 ];
 export const rules = {
@@ -193,6 +200,7 @@ export function newBattle() {
     towers: [],
     effects: [],
     projectiles: [],
+    blamePans: [],
     stampShells: [],
     paperclipChains: [],
     coffeeStains: [],
@@ -453,43 +461,136 @@ function advanceProjectiles(b, dt, reactions) {
   });
 }
 
-function hitEnemy(b, target, { weapon, damage, hitFeedback }, x, y, reactions) {
-  target.hp = Math.max(0, target.hp - damage);
+function blameSpeech(enemy, text, now) {
+  if (!enemy.speech) return;
+  enemy.speech.text = text;
+  enemy.speech.until = now + 1.45;
+  enemy.speech.nextAt = Math.max(enemy.speech.nextAt, enemy.speech.until);
+}
+
+function blameRecipient(b, enemy) {
+  const candidates = b.enemies.filter(candidate => candidate !== enemy && isAlive(candidate) &&
+    Math.hypot(candidate.x - enemy.x, candidate.y - enemy.y) <= blameRules.radius + 1e-8);
+  if (!candidates.length) return null;
+  // The DEV fixture can inject a fixed sequence; normal gameplay samples independently per hit.
+  const random = b.blameRandom ?? Math.random;
+  return candidates[Math.floor(random() * candidates.length)];
+}
+
+function updateBlame(b, enemy) {
+  if (enemy.blame && (!isAlive(enemy) || !enemy.blamePan)) enemy.blame = null;
+}
+
+// All weapons use this same damage entry; each transferred hit ends at its recipient.
+export function hitEnemy(b, target, attack, x, y, reactions) {
+  if (b.phase !== 'running' || !isAlive(target) || !(attack.damage > 0)) return;
+  const { weapon, damage, hitFeedback } = attack;
+  const recipient = target.type === 'blame-shifter' && !target.blamePan ? blameRecipient(b, target) : null;
+  if (recipient) {
+    target.blame = { startedAt: b.clock,
+      recipientOrder: recipient.spawnOrder ?? b.enemies.indexOf(recipient) };
+    // Launch the reaction now; only contact of the real in-flight pan applies the saved damage.
+    target.hit = 0;
+    target.hitFeedback = null;
+    reactions?.delete(target);
+    blameSpeech(target, '这事不归我！', b.clock);
+  }
   if (hitFeedback.impactDuration > 0) b.effects.push({
-    type: 'impact',
-    art: hitFeedback.impactArt,
-    size: hitFeedback.impactSize,
-    x,
-    y,
-    left: hitFeedback.impactDuration,
-    total: hitFeedback.impactDuration,
+    type: 'impact', art: hitFeedback.impactArt, size: hitFeedback.impactSize,
+    x, y, left: hitFeedback.impactDuration, total: hitFeedback.impactDuration,
   });
+  if (recipient) {
+    const pan = { owner: target, target: recipient, x: target.x, y: target.y,
+      fromX: target.x, fromY: target.y, bornAt: b.clock, expiresAt: b.clock + blameRules.maxLifetime,
+      attack: { weapon, damage, hitFeedback: { ...hitFeedback } }, reacts: !!reactions };
+    target.blamePan = pan;
+    b.blamePans.push(pan);
+    return;
+  }
+  applyHitDamage(b, target, attack, reactions);
+}
+
+function applyHitDamage(b, target, { weapon, damage, hitFeedback }, reactions, point = target) {
+  if (!target.blamePan) target.blame = null;
+  target.hp = Math.max(0, target.hp - damage);
   if (target.kind === 'obstacle') {
     if (target.hp === 0) {
       for (const id of target.cells) b.tiles.set(id, 'free');
       b.obstacles = b.obstacles.filter(obstacle => obstacle !== target);
     }
   } else if (!target.hp) {
+    target.blame = null;
+    target.blamePan = null;
     b.kills++;
     b.gold += target.stats.reward;
-    b.effects.push({
-      type: 'down',
-      enemyType: target.type,
-      x: target.x,
-      y: target.y,
-      left: 0.55,
-      total: 0.55,
-      facing: target.facing,
-    });
-  } else if (reactions && target.hit <= 0 && b.clock + 1e-8 >= target.reactionReadyAt && hitFeedback.reactionDuration > 0) {
-    let candidate = reactions.get(target);
-    if (!candidate || damage > candidate.damage) {
-      candidate = { damage, byWeapon: new Map() };
-      reactions.set(target, candidate);
+    b.effects.push({ type: 'down', enemyType: target.type, x: point.x, y: point.y,
+      left: .55, total: .55, facing: target.facing });
+  } else {
+    if (reactions && target.hit <= 0 && b.clock + 1e-8 >= target.reactionReadyAt && hitFeedback.reactionDuration > 0) {
+      let candidate = reactions.get(target);
+      if (!candidate || damage > candidate.damage) {
+        candidate = { damage, byWeapon: new Map() };
+        reactions.set(target, candidate);
+      }
+      if (damage === candidate.damage && !candidate.byWeapon.has(weapon))
+        candidate.byWeapon.set(weapon, hitFeedback);
     }
-    if (damage === candidate.damage && !candidate.byWeapon.has(weapon))
-      candidate.byWeapon.set(weapon, hitFeedback);
   }
+}
+
+function releaseBlamePan(pan) {
+  if (pan.owner.blamePan === pan) {
+    pan.owner.blamePan = null;
+    pan.owner.blame = null;
+  }
+}
+
+function advanceBlamePans(b, dt, reactions) {
+  b.blamePans = b.blamePans.filter(pan => {
+    const target = pan.target;
+    if (!b.enemies.includes(target) || target.hp <= 0) { releaseBlamePan(pan); return false; }
+    const escaped = target.remaining <= 0;
+    let liveUntil = b.clock, endX = target.x, endY = target.y;
+    const movementStart = target.movementStartedAt ?? b.clock - dt;
+    if (escaped) {
+      const total = lengths[target.route].reduce((sum, length) => sum + length, 0);
+      const previous = target.previousDistance;
+      if (!(previous < total && target.distance > previous)) { releaseBlamePan(pan); return false; }
+      liveUntil = movementStart + (b.clock - movementStart) * (total - previous) / (target.distance - previous);
+      const endpoint = paths[target.route][paths[target.route].length - 1];
+      [endX, endY] = endpoint;
+    }
+    const start = Math.max(b.clock - dt, pan.bornAt), end = Math.min(b.clock, pan.expiresAt, liveUntil);
+    const elapsed = Math.max(0, end - start);
+    if (elapsed > 0) {
+      // Sweep only while the recipient is alive on the route, including its pre-exit trajectory.
+      const fraction = time => liveUntil > movementStart ? Math.max(0, Math.min(1,
+        (time - movementStart) / (liveUntil - movementStart))) : 0;
+      const a = fraction(start), z = fraction(end);
+      const oldX = target.previousX ?? target.x, oldY = target.previousY ?? target.y;
+      const moving = { previousX: oldX + (endX - oldX) * a, previousY: oldY + (endY - oldY) * a,
+        x: oldX + (endX - oldX) * z, y: oldY + (endY - oldY) * z };
+      const distance = Math.hypot(moving.x - pan.x, moving.y - pan.y);
+      const travel = blameRules.speed * elapsed;
+      const dx = distance > 0 ? (moving.x - pan.x) / distance * travel : 0;
+      const dy = distance > 0 ? (moving.y - pan.y) / distance * travel : 0;
+      const impact = enemyImpact(pan, dx, dy, moving);
+      // Escape wins an exact tie; a contact earlier in the frame still applies damage.
+      if (impact <= 1 && (!escaped || start + elapsed * impact < liveUntil - 1e-8)) {
+        releaseBlamePan(pan);
+        const point = { x: moving.previousX + (moving.x - moving.previousX) * impact,
+          y: moving.previousY + (moving.y - moving.previousY) * impact };
+        applyHitDamage(b, target, pan.attack, pan.reacts ? reactions : undefined, point);
+        b.effects.push({ type: 'blame-contact', x: point.x, y: point.y,
+          damage: pan.attack.damage, recipientHp: target.hp, left: .3, total: .3 });
+        return false;
+      }
+      pan.x += dx;
+      pan.y += dy;
+    }
+    if (escaped || b.clock + 1e-8 >= pan.expiresAt) { releaseBlamePan(pan); return false; }
+    return true;
+  });
 }
 
 function playHitReactions(b, reactions) {
@@ -874,9 +975,9 @@ function spawnWaveEnemy(b, wave) {
   const [x, y] = paths[route][0];
   if (b.enemies.some(enemy => isAlive(enemy) && Math.hypot(enemy.x - x, enemy.y - y) < rules.entranceClearance)) return;
   const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
-  const stats = enemyTypes[type] ?? wave;
+  const stats = enemyStats(type, wave);
   b.enemies.push({
-    type, route, x, y, facing: 1, hp: stats.hp, stats,
+    type, route, x, y, facing: 1, hp: stats.hp, stats, spawnOrder: b.spawned,
     distance: 0, remaining: Infinity, hit: 0, hitFeedback: null, reactionReadyAt: 0,
     paperSlowUntil: [0, 0, 0],
     speech: createDialogue(type, b.spawned, b.clock),
@@ -899,13 +1000,17 @@ export function tick(b, dt) {
     e.hit = Math.max(0, e.hit - dt);
     e.previousX = e.x;
     e.previousY = e.y;
+    e.previousDistance = e.distance;
     const clock = b.clock - dt;
     const paperLevel = e.paperSlowUntil.reduce((level, until, i) => until > clock ? i : level, -1);
     const paperSlow = weapons.shredder.levels[paperLevel]?.slow ?? 0;
     const frozenTime = Math.min(dt, Math.max(0, (e.stunUntil ?? 0) - clock));
+    e.movementStartedAt = clock + frozenTime;
     advance(e, dt - frozenTime, Math.max(paperSlow, coffeeSlow(b.coffeeStains, e, clock)));
   }
+  for (const enemy of b.enemies) updateBlame(b, enemy);
   const reactions = new Map();
+  advanceBlamePans(b, dt, reactions);
   advanceProjectiles(b, dt, reactions);
   advanceStampShells(b, dt, reactions);
   advancePaperclipChains(b, dt, reactions);
@@ -975,6 +1080,8 @@ export function tick(b, dt) {
   b.enemies = b.enemies.filter((e) => {
     if (!e.hp) return false;
     if (e.remaining > 0) return true;
+    e.blame = null;
+    e.blamePan = null;
     b.escaped++;
     b.lives = Math.max(0, b.lives - 1);
     b.effects.push({
@@ -986,10 +1093,16 @@ export function tick(b, dt) {
     });
     return false;
   });
-  for (const enemy of b.enemies) updateDialogue(enemy, b.clock);
+  for (const enemy of b.enemies) {
+    updateBlame(b, enemy);
+    updateDialogue(enemy, b.clock);
+  }
   if (!isAlive(b.priorityTarget)) b.priorityTarget = null;
   if (!b.lives) {
     b.phase = 'lost';
+    b.blamePans.length = 0;
+    for (const enemy of b.enemies) { enemy.blame = null; enemy.blamePan = null; }
+    b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-'));
     b.projectiles.length = 0;
     b.stampShells.length = 0;
     b.paperclipChains.length = 0;
@@ -998,6 +1111,8 @@ export function tick(b, dt) {
   else if (b.nextWaveAt === null && b.waveSpawned === wave.count && !b.enemies.length) {
     if (b.wave + 1 === waves.length) {
       b.phase = 'clockout';
+      b.blamePans.length = 0;
+      b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-'));
       b.projectiles.length = 0;
       b.stampShells.length = 0;
       b.paperclipChains.length = 0;
