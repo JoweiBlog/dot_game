@@ -138,6 +138,7 @@ export const weapons = {
   },
 };
 export const enemyTypes = {
+  'progress-chaser': { hpMultiplier: .85, speedBonus: .10 },
   'blame-shifter': {
     hpMultiplier: 1.5,
     reward: 22,
@@ -147,7 +148,8 @@ export const enemyTypes = {
 export const blameRules = Object.freeze({ radius: 3, speed: 1.5, maxLifetime: 5 });
 export function enemyStats(type, wave) {
   const special = enemyTypes[type];
-  return special ? { ...wave, ...special, hp: Math.ceil(wave.hp * special.hpMultiplier) } : wave;
+  return special ? { ...wave, ...special, hp: Math.ceil(wave.hp * special.hpMultiplier),
+    speed: Math.round((wave.speed + (special.speedBonus ?? 0)) * 100) / 100 } : wave;
 }
 export const waves = [
   {
@@ -157,7 +159,7 @@ export const waves = [
     hp: 95,
     speed: 0.7,
     reward: 16,
-    roster: { 1: 'meeting-caller', 2: 'blame-shifter', 5: 'blame-shifter', 10: 'blame-shifter', 11: 'meeting-caller', 13: 'blame-shifter' },
+    roster: { 1: 'meeting-caller', 2: 'blame-shifter', 5: 'blame-shifter', 6: 'progress-chaser', 10: 'blame-shifter', 11: 'meeting-caller', 13: 'blame-shifter', 14: 'progress-chaser' },
   },
   {
     title: '第二批同事',
@@ -314,6 +316,8 @@ export function startWave(b) {
 }
 
 const routeTotals = lengths.map(segments => segments.reduce((sum, length) => sum + length, 0));
+const chaserRules = { entry: 1, sprint: 1.1, rest: 2.5, speed: 3 };
+const questions = ['审批到哪一步了？', '工资今天能发吗？', '我那笔报销什么时候到账？'];
 const meetingRules = { windup: .45, cooldown: 8, duration: 1.5, speed: 3, limit: 3 };
 
 function routePoint(route, distance) {
@@ -331,11 +335,11 @@ function routePoint(route, distance) {
   }
 }
 
-function advance(enemy, dt, slow, clock) {
+function advance(enemy, dt, slow, clock, boostUntil = enemy.meetingBoostUntil, boostMultiplier = meetingRules.speed) {
   const speed = enemy.stats.speed;
-  const boostedTime = Math.min(dt, Math.max(0, (enemy.meetingBoostUntil ?? 0) - clock));
+  const boostedTime = Math.min(dt, Math.max(0, (boostUntil ?? 0) - clock));
   const normalSpeed = Math.min(speed, rules.maxEnemySpeed) * (1 - slow);
-  const boostedSpeed = Math.min(speed * meetingRules.speed, rules.maxEnemySpeed) * (1 - slow);
+  const boostedSpeed = Math.min(speed * boostMultiplier, rules.maxEnemySpeed) * (1 - slow);
   const boostedDistance = boostedTime * boostedSpeed;
   const remaining = routeTotals[enemy.route] - enemy.distance;
   const travel = boostedDistance + (dt - boostedTime) * normalSpeed;
@@ -391,6 +395,67 @@ function updateMeeting(b, caller, now) {
     enemy.meetingBoostUntil = now + meetingRules.duration;
     b.effects.push({ type: 'meeting-invite', x: caller.x, y: caller.y,
       toX: enemy.x, toY: enemy.y, left: .24, total: .24 });
+  }
+}
+
+function startChaserSprint(b, enemy, now) {
+  if (!enemy.questionBag?.length) enemy.questionBag = [...questions];
+  const choices = enemy.questionBag;
+  const allowed = choices.filter(question => question !== enemy.lastQuestion);
+  const available = allowed.length ? allowed : choices;
+  const random = b.questionRandom ?? Math.random;
+  const question = available[Math.floor(random() * available.length)];
+  choices.splice(choices.indexOf(question), 1);
+  enemy.lastQuestion = question;
+  enemy.chaserPhase = 'sprint';
+  enemy.chaserUntil = now + chaserRules.sprint;
+  skillSpeech(enemy, question, now);
+}
+
+function advanceChaser(b, enemy, dt, slow, start) {
+  const end = start + dt;
+  const stun = enemy.stunUntil ?? 0;
+  enemy.chaserPhase ??= 'entry';
+  enemy.escapeAt = null;
+  const mark = time => ({ time, ...routePoint(enemy.route, enemy.distance) });
+  const motion = [mark(start)];
+  let now = start;
+  while (enemy.distance < routeTotals[enemy.route]) {
+    if (enemy.chaserPhase === 'sprint' && now + 1e-8 >= enemy.chaserUntil) {
+      enemy.chaserPhase = 'rest';
+      enemy.chaserUntil = now + chaserRules.rest;
+    }
+    const resting = enemy.chaserPhase === 'rest';
+    const entering = enemy.chaserPhase === 'entry';
+    if (now >= stun && (resting && now + 1e-8 >= enemy.chaserUntil ||
+        entering && enemy.distance + 1e-8 >= chaserRules.entry)) {
+      startChaserSprint(b, enemy, now);
+    }
+    if (now >= end - 1e-8) break;
+
+    let next = end;
+    if (stun > now) next = Math.min(next, stun);
+    if (enemy.chaserPhase !== 'entry' && enemy.chaserUntil > now) next = Math.min(next, enemy.chaserUntil);
+    const moving = enemy.chaserPhase !== 'rest' && stun <= now;
+    const sprinting = enemy.chaserPhase === 'sprint';
+    const boost = sprinting ? Math.max(enemy.chaserUntil, enemy.meetingBoostUntil ?? 0) : enemy.meetingBoostUntil;
+    if (moving && enemy.chaserPhase === 'entry') {
+      const speed = Math.min(enemy.stats.speed * (boost > now ? meetingRules.speed : 1), rules.maxEnemySpeed) * (1 - slow);
+      if (boost > now) next = Math.min(next, boost);
+      if (speed > 0) next = Math.min(next, now + (chaserRules.entry - enemy.distance) / speed);
+    }
+    const multiplier = sprinting ? Math.max(chaserRules.speed, meetingRules.speed) : meetingRules.speed;
+    advance(enemy, moving ? next - now : 0, slow, now, boost, multiplier);
+    if (enemy.boostTransition) motion.push(enemy.boostTransition);
+    motion.push(mark(enemy.escapeAt ?? next));
+    now = next;
+  }
+  enemy.chaserMotion = motion;
+  if (motion.length === 1) {
+    const { x, y } = motion[0];
+    enemy.x = x;
+    enemy.y = y;
+    enemy.remaining = Math.max(0, routeTotals[enemy.route] - enemy.distance);
   }
 }
 
@@ -485,6 +550,21 @@ function enemyImpact(shot, dx, dy, enemy) {
   return (-b - Math.sqrt(discriminant)) / a;
 }
 
+function projectileImpact(shot, dx, dy, enemy, dt) {
+  const motion = enemy.chaserMotion;
+  if (!motion || motion.length < 3) return enemyImpact(shot, dx, dy, enemy);
+  for (let index = 1; index < motion.length; index++) {
+    const from = motion[index - 1], to = motion[index];
+    const offset = (from.time - motion[0].time) / dt;
+    const span = (to.time - from.time) / dt;
+    const origin = { x: shot.x + dx * offset, y: shot.y + dy * offset };
+    const segment = { previousX: from.x, previousY: from.y, x: to.x, y: to.y };
+    const time = enemyImpact(origin, dx * span, dy * span, segment);
+    if (time <= 1) return offset + span * time;
+  }
+  return Infinity;
+}
+
 function advanceProjectiles(b, dt, reactions) {
   b.projectiles = b.projectiles.filter((shot) => {
     const travel = shot.speed * dt;
@@ -504,7 +584,7 @@ function advanceProjectiles(b, dt, reactions) {
     }
     for (const enemy of b.enemies) {
       if (!isAlive(enemy)) continue;
-      const time = enemyImpact(shot, dx, dy, enemy);
+      const time = projectileImpact(shot, dx, dy, enemy, dt);
       if (time < impactAt || (!target && time === impactAt)) {
         target = enemy;
         impactAt = time;
@@ -624,7 +704,8 @@ function advanceBlamePans(b, dt, reactions) {
     const first = { time: movementStart, x: target.previousX ?? target.x, y: target.previousY ?? target.y };
     const last = { time: liveUntil, x: target.x, y: target.y };
     const transition = target.boostTransition;
-    const segments = transition ? [[first, transition], [transition, last]] : [[first, last]];
+    const points = target.chaserMotion ?? (transition ? [first, transition, last] : [first, last]);
+    const segments = points.slice(1).map((point, index) => [points[index], point]);
     for (const [index, [from, to]] of segments.entries()) {
       const segmentStart = index === 0 ? start : Math.max(start, from.time);
       const segmentEnd = Math.min(end, to.time);
@@ -1058,18 +1139,20 @@ export function tick(b, dt) {
   if (b.nextWaveAt !== null && b.clock + 1e-8 >= b.nextWaveAt) startWave(b);
   const wave = waves[b.wave];
   spawnWaveEnemy(b, wave);
+  const frameStart = b.clock - dt;
   for (const e of b.enemies) {
     e.hit = Math.max(0, e.hit - dt);
     e.previousX = e.x;
     e.previousY = e.y;
-    e.previousDistance = e.distance;
-    const clock = b.clock - dt;
+    const clock = frameStart;
     const paperLevel = e.paperSlowUntil.reduce((level, until, i) => until > clock ? i : level, -1);
     const paperSlow = weapons.shredder.levels[paperLevel]?.slow ?? 0;
     const frozenTime = Math.min(dt, Math.max(0, (e.stunUntil ?? 0) - clock));
     e.movementStartedAt = clock + frozenTime;
     const movingTime = e.meetingUntil == null ? dt - frozenTime : 0;
-    advance(e, movingTime, Math.max(paperSlow, coffeeSlow(b.coffeeStains, e, clock)), e.movementStartedAt);
+    const slow = Math.max(paperSlow, coffeeSlow(b.coffeeStains, e, clock));
+    if (e.type === 'progress-chaser') advanceChaser(b, e, dt, slow, clock);
+    else advance(e, movingTime, slow, e.movementStartedAt);
   }
   for (const enemy of b.enemies) updateBlame(b, enemy);
   const reactions = new Map();
@@ -1171,7 +1254,8 @@ export function tick(b, dt) {
       enemy.meetingUntil = null;
       enemy.meetingDirection = null;
       enemy.meetingBoostUntil = null;
-      if (enemy.type === 'meeting-caller' && enemy.speech) enemy.speech.until = b.clock;
+      if (enemy.type === 'progress-chaser') enemy.chaserPhase = 'rest';
+      if (['meeting-caller', 'progress-chaser'].includes(enemy.type) && enemy.speech) enemy.speech.until = b.clock;
     }
     b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-') && effect.type !== 'meeting-invite');
     b.projectiles.length = 0;

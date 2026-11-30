@@ -43,6 +43,6 @@ ui_text = "\n".join(path.read_text(encoding="utf-8") for path in ui_sources)
 chinese = "".join(sorted(set(re.findall(r"[\u3400-\u9fff]", ui_text))))
 numeric = " 0123456789V+−-:/.%"
 write_font(TTFont(sources / "ZCOOLKuaiLe-Regular.ttf"), "office-chinese.ttf",
-           "Office Chinese", "Regular", chinese + numeric + "，。！？；：（）·…")
+           "Office Chinese", "Regular", chinese + numeric + "TOD" + "，。！？；：（）·…")
 nunito = instantiateVariableFont(TTFont(sources / "Nunito-variable.ttf"), {"wght": 800})
 write_font(nunito, "office-numbers.ttf", "Office Numbers", "ExtraBold", numeric)

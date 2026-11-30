@@ -10,6 +10,7 @@ import {
 import { cols, entrances, goal, key, paths, rows } from '../config/level-one.js';
 import { DEV } from 'cc/env';
 import { weaponActionLayout } from '../ui/weapon-action-layout.js';
+import { createProgressChaserCase } from '../debug/progress-chaser-case.js';
 import { createBlameShifterCase } from '../debug/blame-shifter-case.js';
 import { createMessageStormCase } from '../debug/message-storm-case.js';
 import { EnemySpeechBubble } from './EnemySpeechBubble';
@@ -101,6 +102,7 @@ export class OfficeBattle extends Component {
   private battle = newBattle();
   private weaponCase = false;
   private enemyCase = false;
+  private progressCase = false;
   private enemyCaseStop = '';
   private selected: any = null;
   private drag: Point | null = null;
@@ -144,6 +146,10 @@ export class OfficeBattle extends Component {
           Math.max(0, Math.min(2, Math.floor(Number(query.get('level') ?? 1) || 1) - 1)));
         this.enemyCase = true;
         this.enemyCaseStop = query.get('stopAt') ?? '';
+      } else if (query.get('enemyCase') === 'progressChaser') {
+        const level = Math.max(0, Math.min(2, Math.floor(Number(query.get('level') ?? 1) || 1) - 1));
+        this.battle = createProgressChaserCase(query.get('mode') ?? 'showcase', level);
+        this.progressCase = true;
       } else if (query.get('weaponCase') === 'messageStorm') {
         const level = Math.max(0, Math.min(2, Math.floor(Number(query.get('level') ?? 1) || 1) - 1));
         const type = query.get('enemy') === 'blame-shifter' ? 'blame-shifter' : 'office-worker';
@@ -774,6 +780,15 @@ export class OfficeBattle extends Component {
         game.canvas.setAttribute('data-enemy-case', this.paused ? 'paused' : 'running');
       }
     }
+    if (this.progressCase) {
+      const enemy = battle.enemies[0];
+      const phase = enemy?.chaserPhase === 'sprint' ? '冲刺' : enemy?.chaserPhase === 'rest' ? '休息'
+        : enemy ? '入场' : '已离场';
+      const remaining = Math.max(0, (enemy?.chaserUntil ?? 0) - battle.clock);
+      this.box(this.controlsInk, 265, 49, 590, 24, new Color(29, 34, 43, 230));
+      this.label(this.textLayer, 'progress-case', phase + ' ' + remaining.toFixed(2) +
+        ' 秒    生命 ' + (enemy?.hp ?? 0) + '    时间 ' + battle.clock.toFixed(2), 560, 62, 13);
+    }
     const entities: Entity[] = [];
     const transients: Entity[] = [];
     for (const stain of battle.coffeeStains) {
@@ -881,6 +896,34 @@ export class OfficeBattle extends Component {
       }
       const calling = enemy.meetingUntil != null;
       const direction = calling ? enemy.meetingDirection : null;
+      const facing = direction?.dx ? -direction.dx : enemy.facing;
+      const sprinting = enemy.chaserPhase === 'sprint' && (enemy.stunUntil ?? 0) <= battle.clock;
+      if (enemy.type === 'progress-chaser') {
+        const resting = enemy.chaserPhase === 'rest';
+        const ready = resting && enemy.chaserUntil - battle.clock <= .24 && (enemy.stunUntil ?? 0) <= battle.clock;
+        const raising = sprinting || ready;
+        const stepBob = resting ? 0 : Math.sin(enemy.distance * 17) * 1.5;
+        if (resting && !enemy.hit && (enemy.stunUntil ?? 0) <= battle.clock) pose = 'walk-01';
+        if (sprinting) {
+          for (let line = 0; line < 3; line++) {
+            const offset = (enemy.distance * 24 + line * 7) % 21;
+            this.box(overlay, x - facing * (24 + offset) - 4, y - 8 - line * 8, 8, 1,
+              new Color(230, 219, 190, 145 - offset * 4));
+          }
+        }
+        this.box(overlay, x - 9 - facing * 2, y - 34 + stepBob, 14, 13, new Color(43, 69, 78));
+        this.box(overlay, x - 7 - facing * 2, y - 33 + stepBob, 10, 3, new Color(84, 122, 127));
+        this.box(overlay, x - 3 + facing * 2, y - 50 + stepBob, 11, 3, new Color(83, 75, 68));
+        const signX = x + facing * (raising ? 15 : 10);
+        const flip = resting && !ready ? Math.sin(this.visualTime * 8) : 0;
+        const signY = y - (raising ? 47 : 28) + stepBob + flip;
+        const signWidth = raising ? 25 : 19;
+        this.box(overlay, signX - 1, signY + 8, 2, 8, new Color(102, 62, 48));
+        this.box(overlay, signX - signWidth / 2, signY, signWidth, 10,
+          new Color(241, 218, 172), new Color(102, 62, 48));
+        this.label(this.worldLabels, 'todo-' + enemy.spawnOrder, 'TODO', signX, signY + 5,
+          raising ? 8 : 6, new Color(91, 52, 38));
+      }
       if (enemy.type === 'meeting-caller') {
         const reach = 20 + Math.sin(this.visualTime * 24) * 4;
         const badgeX = x - (direction?.dx ?? 0) * reach;
@@ -896,8 +939,8 @@ export class OfficeBattle extends Component {
       }
       if ((enemy.meetingBoostUntil ?? 0) > battle.clock) meetingCard(x, y - 65);
       const art = enemyArt(enemy.type) + pose;
-      entities.push({ art, x, y, w: enemy.type === 'blame-shifter' ? 72 : 67, h: 62, anchor: 352 / 384, facing: direction?.dx ? -direction.dx : enemy.facing, object: enemy,
-        angle: (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
+      entities.push({ art, x, y, w: enemy.type === 'blame-shifter' ? 72 : 67, h: 62, anchor: 352 / 384, facing, object: enemy,
+        angle: sprinting ? -facing * 9 : (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
       this.healthBar(overlay, x, y - 55, enemy.hp, enemy.stats.hp, enemyHealth);
       if (enemy.speech.text && enemy.speech.until > battle.clock) {
         const bubble = this.speechPool[speechCount] ??= new EnemySpeechBubble(

@@ -25,6 +25,7 @@
 | office-worker | [普通员工](enemies/office-worker.md) |
 | blame-shifter | [甩锅侠](enemies/blame-shifter.md) |
 | meeting-caller | [拉会王](enemies/meeting-caller.md) |
+| progress-chaser | [进度追问王](enemies/progress-chaser.md) |
 
 ## 关卡
 
