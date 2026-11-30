@@ -157,7 +157,7 @@ export const waves = [
     hp: 95,
     speed: 0.7,
     reward: 16,
-    roster: { 2: 'blame-shifter', 5: 'blame-shifter', 10: 'blame-shifter', 13: 'blame-shifter' },
+    roster: { 1: 'meeting-caller', 2: 'blame-shifter', 5: 'blame-shifter', 10: 'blame-shifter', 11: 'meeting-caller', 13: 'blame-shifter' },
   },
   {
     title: '第二批同事',
@@ -184,6 +184,7 @@ export const rules = {
   waveBreak: 8,
   waveWarning: 2,
   spawnGap: .12,
+  maxEnemySpeed: 2.4,
   entranceClearance: 1.25,
   hitReactionProtection: 1,
   enemies: waves.reduce((sum, w) => sum + w.count, 0),
@@ -312,27 +313,87 @@ export function startWave(b) {
   return true;
 }
 
-function advance(enemy, dt, slow) {
-  const path = paths[enemy.route],
-    segments = lengths[enemy.route];
-  enemy.distance += enemy.stats.speed * (1 - slow) * dt;
-  let remaining = enemy.distance;
+const routeTotals = lengths.map(segments => segments.reduce((sum, length) => sum + length, 0));
+const meetingRules = { windup: .45, cooldown: 8, duration: 1.5, speed: 3, limit: 3 };
+
+function routePoint(route, distance) {
+  const path = paths[route], segments = lengths[route];
+  let remaining = distance;
   for (let i = 0; i < segments.length; i++) {
     const length = segments[i];
-    if (remaining <= length) {
-      const [x, y] = path[i],
-        [a, b] = path[i + 1];
-      if (a !== x) enemy.facing = Math.sign(a - x);
-      enemy.x = x + ((a - x) * remaining) / length;
-      enemy.y = y + ((b - y) * remaining) / length;
-      enemy.remaining =
-        segments.slice(i).reduce((sum, n) => sum + n, 0) - remaining;
-      return;
+    if (remaining < length || i === segments.length - 1) {
+      const [x, y] = path[i], [a, b] = path[i + 1];
+      const dx = (a - x) / length, dy = (b - y) / length;
+      const along = Math.min(remaining, length);
+      return { x: x + dx * along, y: y + dy * along, dx, dy };
     }
     remaining -= length;
   }
-  enemy.remaining = 0;
 }
+
+function advance(enemy, dt, slow, clock) {
+  const speed = enemy.stats.speed;
+  const boostedTime = Math.min(dt, Math.max(0, (enemy.meetingBoostUntil ?? 0) - clock));
+  const normalSpeed = Math.min(speed, rules.maxEnemySpeed) * (1 - slow);
+  const boostedSpeed = Math.min(speed * meetingRules.speed, rules.maxEnemySpeed) * (1 - slow);
+  const boostedDistance = boostedTime * boostedSpeed;
+  const remaining = routeTotals[enemy.route] - enemy.distance;
+  const travel = boostedDistance + (dt - boostedTime) * normalSpeed;
+  enemy.escapeAt = remaining > 0 && travel >= remaining
+    ? remaining <= boostedDistance
+      ? clock + remaining / boostedSpeed
+      : clock + boostedTime + (remaining - boostedDistance) / normalSpeed
+    : null;
+  enemy.boostTransition = boostedTime > 0 && boostedTime < dt && remaining > boostedDistance &&
+    boostedSpeed !== normalSpeed
+    ? { time: clock + boostedTime, ...routePoint(enemy.route, enemy.distance + boostedDistance) }
+    : null;
+  enemy.distance += travel;
+  const { x, y, dx } = routePoint(enemy.route, enemy.distance);
+  enemy.x = x;
+  enemy.y = y;
+  if (dx) enemy.facing = dx;
+  enemy.remaining = Math.max(0, routeTotals[enemy.route] - enemy.distance);
+}
+
+function meetingCandidates(b, caller) {
+  return b.enemies.filter(enemy => isAlive(enemy) && enemy.distance > 0 &&
+    enemy.remaining > caller.remaining);
+}
+
+function updateMeeting(b, caller, now) {
+  if (caller.type !== 'meeting-caller' || !isAlive(caller)) return;
+  if ((caller.stunUntil ?? 0) > now) {
+    if (caller.meetingUntil != null) caller.speech.until = now;
+    caller.meetingUntil = null;
+    return;
+  }
+  if (now + 1e-8 < (caller.meetingUntil ?? caller.nextMeetingAt ?? 0)) return;
+  const candidates = meetingCandidates(b, caller);
+  if (!candidates.length) {
+    if (caller.meetingUntil != null) caller.speech.until = now;
+    caller.meetingUntil = null;
+    return;
+  }
+  if (caller.meetingUntil == null) {
+    caller.meetingUntil = now + meetingRules.windup;
+    const { dx, dy } = routePoint(caller.route, caller.distance);
+    caller.meetingDirection = { dx, dy };
+    skillSpeech(caller, '后面的都来，耽误五分钟！', now);
+    return;
+  }
+
+  caller.meetingUntil = null;
+  caller.nextMeetingAt = now + meetingRules.cooldown;
+  const random = b.meetingRandom ?? Math.random;
+  for (let count = 0; count < meetingRules.limit && candidates.length; count++) {
+    const [enemy] = candidates.splice(Math.floor(random() * candidates.length), 1);
+    enemy.meetingBoostUntil = now + meetingRules.duration;
+    b.effects.push({ type: 'meeting-invite', x: caller.x, y: caller.y,
+      toX: enemy.x, toY: enemy.y, left: .24, total: .24 });
+  }
+}
+
 function isAlive(target) {
   return target?.hp > 0 && (target.kind === 'obstacle' || target.remaining > 0);
 }
@@ -461,7 +522,7 @@ function advanceProjectiles(b, dt, reactions) {
   });
 }
 
-function blameSpeech(enemy, text, now) {
+function skillSpeech(enemy, text, now) {
   if (!enemy.speech) return;
   enemy.speech.text = text;
   enemy.speech.until = now + 1.45;
@@ -493,7 +554,7 @@ export function hitEnemy(b, target, attack, x, y, reactions) {
     target.hit = 0;
     target.hitFeedback = null;
     reactions?.delete(target);
-    blameSpeech(target, '这事不归我！', b.clock);
+    skillSpeech(target, '这事不归我！', b.clock);
   }
   if (hitFeedback.impactDuration > 0) b.effects.push({
     type: 'impact', art: hitFeedback.impactArt, size: hitFeedback.impactSize,
@@ -550,33 +611,34 @@ function advanceBlamePans(b, dt, reactions) {
     const target = pan.target;
     if (!b.enemies.includes(target) || target.hp <= 0) { releaseBlamePan(pan); return false; }
     const escaped = target.remaining <= 0;
-    let liveUntil = b.clock, endX = target.x, endY = target.y;
+    if (escaped && target.escapeAt == null) { releaseBlamePan(pan); return false; }
+    const liveUntil = target.escapeAt ?? b.clock;
     const movementStart = target.movementStartedAt ?? b.clock - dt;
-    if (escaped) {
-      const total = lengths[target.route].reduce((sum, length) => sum + length, 0);
-      const previous = target.previousDistance;
-      if (!(previous < total && target.distance > previous)) { releaseBlamePan(pan); return false; }
-      liveUntil = movementStart + (b.clock - movementStart) * (total - previous) / (target.distance - previous);
-      const endpoint = paths[target.route][paths[target.route].length - 1];
-      [endX, endY] = endpoint;
-    }
-    const start = Math.max(b.clock - dt, pan.bornAt), end = Math.min(b.clock, pan.expiresAt, liveUntil);
-    const elapsed = Math.max(0, end - start);
-    if (elapsed > 0) {
-      // Sweep only while the recipient is alive on the route, including its pre-exit trajectory.
-      const fraction = time => liveUntil > movementStart ? Math.max(0, Math.min(1,
-        (time - movementStart) / (liveUntil - movementStart))) : 0;
-      const a = fraction(start), z = fraction(end);
-      const oldX = target.previousX ?? target.x, oldY = target.previousY ?? target.y;
-      const moving = { previousX: oldX + (endX - oldX) * a, previousY: oldY + (endY - oldY) * a,
-        x: oldX + (endX - oldX) * z, y: oldY + (endY - oldY) * z };
+    const start = Math.max(b.clock - dt, pan.bornAt);
+    const end = Math.min(b.clock, pan.expiresAt, liveUntil);
+    const pointAt = (time, from, to) => {
+      const fraction = to.time > from.time
+        ? Math.max(0, Math.min(1, (time - from.time) / (to.time - from.time))) : 0;
+      return { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction };
+    };
+    const first = { time: movementStart, x: target.previousX ?? target.x, y: target.previousY ?? target.y };
+    const last = { time: liveUntil, x: target.x, y: target.y };
+    const transition = target.boostTransition;
+    const segments = transition ? [[first, transition], [transition, last]] : [[first, last]];
+    for (const [index, [from, to]] of segments.entries()) {
+      const segmentStart = index === 0 ? start : Math.max(start, from.time);
+      const segmentEnd = Math.min(end, to.time);
+      const elapsed = segmentEnd - segmentStart;
+      if (elapsed <= 0) continue;
+      const a = pointAt(segmentStart, from, to), z = pointAt(segmentEnd, from, to);
+      const moving = { previousX: a.x, previousY: a.y, x: z.x, y: z.y };
       const distance = Math.hypot(moving.x - pan.x, moving.y - pan.y);
       const travel = blameRules.speed * elapsed;
       const dx = distance > 0 ? (moving.x - pan.x) / distance * travel : 0;
       const dy = distance > 0 ? (moving.y - pan.y) / distance * travel : 0;
       const impact = enemyImpact(pan, dx, dy, moving);
       // Escape wins an exact tie; a contact earlier in the frame still applies damage.
-      if (impact <= 1 && (!escaped || start + elapsed * impact < liveUntil - 1e-8)) {
+      if (impact <= 1 && (!escaped || segmentStart + elapsed * impact < liveUntil - 1e-8)) {
         releaseBlamePan(pan);
         const point = { x: moving.previousX + (moving.x - moving.previousX) * impact,
           y: moving.previousY + (moving.y - moving.previousY) * impact };
@@ -1006,7 +1068,8 @@ export function tick(b, dt) {
     const paperSlow = weapons.shredder.levels[paperLevel]?.slow ?? 0;
     const frozenTime = Math.min(dt, Math.max(0, (e.stunUntil ?? 0) - clock));
     e.movementStartedAt = clock + frozenTime;
-    advance(e, dt - frozenTime, Math.max(paperSlow, coffeeSlow(b.coffeeStains, e, clock)));
+    const movingTime = e.meetingUntil == null ? dt - frozenTime : 0;
+    advance(e, movingTime, Math.max(paperSlow, coffeeSlow(b.coffeeStains, e, clock)), e.movementStartedAt);
   }
   for (const enemy of b.enemies) updateBlame(b, enemy);
   const reactions = new Map();
@@ -1095,14 +1158,22 @@ export function tick(b, dt) {
   });
   for (const enemy of b.enemies) {
     updateBlame(b, enemy);
+    if (b.lives > 0) updateMeeting(b, enemy, b.clock);
     updateDialogue(enemy, b.clock);
   }
   if (!isAlive(b.priorityTarget)) b.priorityTarget = null;
   if (!b.lives) {
     b.phase = 'lost';
     b.blamePans.length = 0;
-    for (const enemy of b.enemies) { enemy.blame = null; enemy.blamePan = null; }
-    b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-'));
+    for (const enemy of b.enemies) {
+      enemy.blame = null;
+      enemy.blamePan = null;
+      enemy.meetingUntil = null;
+      enemy.meetingDirection = null;
+      enemy.meetingBoostUntil = null;
+      if (enemy.type === 'meeting-caller' && enemy.speech) enemy.speech.until = b.clock;
+    }
+    b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-') && effect.type !== 'meeting-invite');
     b.projectiles.length = 0;
     b.stampShells.length = 0;
     b.paperclipChains.length = 0;
@@ -1112,7 +1183,7 @@ export function tick(b, dt) {
     if (b.wave + 1 === waves.length) {
       b.phase = 'clockout';
       b.blamePans.length = 0;
-      b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-'));
+      b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-') && effect.type !== 'meeting-invite');
       b.projectiles.length = 0;
       b.stampShells.length = 0;
       b.paperclipChains.length = 0;

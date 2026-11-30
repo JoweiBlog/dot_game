@@ -852,6 +852,12 @@ export class OfficeBattle extends Component {
       entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick - (tower.weapon.message ? 2 + Math.sin(time * 3) : 0), w: cell, h: cell, depthY: y,
         angle: -direction * 180 / Math.PI + idleSway, object: tower });
     }
+    const meetingCard = (x: number, y: number, alpha = 255) => {
+      this.box(overlay, x - 7, y - 5, 14, 10, new Color(93, 55, 24, alpha));
+      this.box(overlay, x - 6, y - 4, 12, 8, new Color(255, 214, 76, alpha));
+      this.box(overlay, x - 3, y - 2, 6, 2, new Color(111, 64, 25, alpha));
+      this.box(overlay, x - 3, y + 1, 4, 1, new Color(111, 64, 25, alpha));
+    };
     let speechCount = 0;
     for (const enemy of battle.enemies) {
       const x = centerX(enemy.x), y = centerY(enemy.y) + 12;
@@ -873,8 +879,24 @@ export class OfficeBattle extends Component {
         pose = 'hit-light';
         this.drawMessageStun(overlay, x, y - 61, enemy.stunUntil - battle.clock, this.visualTime);
       }
+      const calling = enemy.meetingUntil != null;
+      const direction = calling ? enemy.meetingDirection : null;
+      if (enemy.type === 'meeting-caller') {
+        const reach = 20 + Math.sin(this.visualTime * 24) * 4;
+        const badgeX = x - (direction?.dx ?? 0) * reach;
+        const badgeY = y - 32 - (direction?.dy ?? 0) * reach;
+        if (calling) {
+          overlay.moveTo(x - width / 2, height / 2 - y + 29);
+          overlay.lineTo(badgeX - width / 2, height / 2 - badgeY);
+          overlay.strokeColor = new Color(255, 214, 76);
+          overlay.lineWidth = 3;
+          overlay.stroke();
+        }
+        meetingCard(badgeX, badgeY);
+      }
+      if ((enemy.meetingBoostUntil ?? 0) > battle.clock) meetingCard(x, y - 65);
       const art = enemyArt(enemy.type) + pose;
-      entities.push({ art, x, y, w: enemy.type === 'blame-shifter' ? 72 : 67, h: 62, anchor: 352 / 384, facing: enemy.facing, object: enemy,
+      entities.push({ art, x, y, w: enemy.type === 'blame-shifter' ? 72 : 67, h: 62, anchor: 352 / 384, facing: direction?.dx ? -direction.dx : enemy.facing, object: enemy,
         angle: (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
       this.healthBar(overlay, x, y - 55, enemy.hp, enemy.stats.hp, enemyHealth);
       if (enemy.speech.text && enemy.speech.until > battle.clock) {
@@ -931,6 +953,9 @@ export class OfficeBattle extends Component {
       if (effect.type === 'down') {
         entities.push({ art: enemyArt(effect.enemyType) + 'death-03', x, y: y + 12, w: 67, h: 62, anchor: 352 / 384,
           facing: effect.facing, alpha: Math.min(1, effect.left / .24) });
+      } else if (effect.type === 'meeting-invite') {
+        meetingCard(centerX(effect.x + (effect.toX - effect.x) * (1 - alpha)),
+          centerY(effect.y + (effect.toY - effect.y) * (1 - alpha)) - 26, 255 * alpha);
       } else if (effect.type === 'blame-contact') {
         overlay.ellipse(x - width / 2, height / 2 - y + 24, 12 + 12 * (1 - alpha), 18 + 8 * (1 - alpha));
         overlay.strokeColor = new Color(255, 182, 87, 240 * alpha);
