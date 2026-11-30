@@ -24,7 +24,7 @@
 
 ### 消息风暴开发验证入口
 
-Creator 开发预览可使用 `http://localhost:7456/?weaponCase=messageStorm&level=1&enemy=office-worker`。`level` 可取 1/2/3，`enemy` 可取 `office-worker` / `blame-shifter`。该入口由 `DEV` 条件启用；正式构建不启用。固定场景保留正式规则与渲染，放置 3 个初始生命 100、移速 0 的目标，用顶部开发信息核对生命和眩晕秒数。它用于隔离数据与动效，不替代正常游戏的部署和升级流程验收。重载页面重置场景。完整设计与验收状态见[消息风暴](../plans/message-storm.md)。
+Creator 开发预览可使用 `http://localhost:7456/?weaponCase=messageStorm&level=1&enemy=office-worker`。`level` 可取 1/2/3，`enemy` 可取 `office-worker` / `blame-shifter`。该入口由 `DEV` 条件启用；正式构建不启用。固定场景保留正式规则与渲染，放置 3 个初始生命 100、移速 0 的目标，用顶部开发信息核对生命和眩晕秒数。它用于隔离数据与动效，不替代正常游戏的部署和升级流程验收。重载页面重置场景。完整设计与验收状态见[消息风暴](../plans/weapons/message-storm.md)。
 
 ### 甩锅侠开发验证入口
 
@@ -34,4 +34,4 @@ Creator 开发预览可使用 `http://localhost:7456/?weaponCase=messageStorm&le
 
 `stopAt=launch` 在首口锅发出后暂停，双方均未扣本笔血；`stopAt=flight` 在飞锅走过约半程后暂停；`stopAt=contact`（兼容 `pass`）在真实碰撞并扣血后暂停；`stopAt=hit` 在发送者首次掉血后暂停，`stopAt=down` 在发送者倒地后暂停。点击继续恢复。顶部显示生命、在途/空闲及真实锅数量；DEV canvas 的可访问名称同步同一显示文本，`data-enemy-case` 显示运行/暂停，方便等待渲染完成，不暴露另一套规则。旧 `warning/armed` 参数不再适用。
 
-该入口只在 `DEV` 下启用，不能代替正常波次和发布平台验证。详见[当前设计与验收](../plans/blame-shifter.md)。
+该入口只在 `DEV` 下启用，不能代替正常波次和发布平台验证。详见[当前设计与验收](../plans/enemies/blame-shifter.md)。

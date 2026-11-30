@@ -1,8 +1,8 @@
 # 投影仪
 
-> 共同设计依据：[游戏背景与方向](game-direction.md)。后续迭代须说明职场处境、可见行为与玩家应对；本引用不改变下文当前实现和验收状态。
+> 共同设计依据：[游戏背景与方向](../game-direction.md)。后续迭代须说明职场处境、可见行为与玩家应对；本引用不改变下文当前实现和验收状态。
 
-固定占用 `1 × 1` 格。武器库、拖拽和首次安放均使用 V1 素材。拖拽到可安放格或点选投影仪时显示感应圈。投影仪在蓄力起点朝向圆内的全局优先目标，圆内没有优先目标时自动选敌。升级保留原格，地图用机身区分等级。详见[武器索敌与障碍物](targeting-and-obstacles.md)。
+固定占用 `1 × 1` 格。武器库、拖拽和首次安放均使用 V1 素材。拖拽到可安放格或点选投影仪时显示感应圈。投影仪在蓄力起点朝向圆内的全局优先目标，圆内没有优先目标时自动选敌。升级保留原格，地图用机身区分等级。详见[武器索敌与障碍物](../targeting-and-obstacles.md)。
 
 | 等级 | 费用 | 单体伤害 | 感应圈半径 | 光束终点 | 攻击周期 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -16,16 +16,16 @@
 - 预警和光束均从镜头沿瞄准方向延伸至地图边界。光束贯穿沿线敌人与障碍物，包括感应圈外的目标。每个目标每束最多受伤一次。蓄力期间走出光束的敌人躲过攻击，进入光束的敌人会受伤。
 - 投影仪和订书机的命中分别扣减同一条生命，多个投影仪也可叠加伤害。敌人首次被击倒时发放一次奖励。
 - 普通员工抬手遮眼，背锅侠低头持锅。两者用各自的 `hit-light.png` 和青白闪光表现受击，致命命中衔接各自的倒地动画。
-- 光束和订书针同帧命中时，分别扣血并生成各自的闪光，主体动作按最高单次伤害、并列随机和 1 秒保护期处理。详见[受击表现规范](combat-hit-reactions.md)。
+- 光束和订书针同帧命中时，分别扣血并生成各自的闪光，主体动作按最高单次伤害、并列随机和 1 秒保护期处理。详见[受击表现规范](../combat-hit-reactions.md)。
 
 | 敌人 | 投影仪受光帧 | 行进、钉击与倒地 |
 | --- | --- | --- |
-| 普通员工 | [抬手遮眼](../../art-source/office-kit/enemies/office-worker/hit-light.png) | [普通员工动作清单](../../art-source/office-kit/enemies/office-worker/README.md) |
-| 背锅侠 | [低头持锅](../../art-source/office-kit/enemies/blame-shifter/hit-light.png) | [背锅侠动作清单](../../art-source/office-kit/enemies/blame-shifter/README.md) |
+| 普通员工 | [抬手遮眼](../../../art-source/office-kit/enemies/office-worker/hit-light.png) | [普通员工动作清单](../../../art-source/office-kit/enemies/office-worker/README.md) |
+| 背锅侠 | [低头持锅](../../../art-source/office-kit/enemies/blame-shifter/hit-light.png) | [背锅侠动作清单](../../../art-source/office-kit/enemies/blame-shifter/README.md) |
 
 ## 动作素材
 
-当前地图使用各等级的 `topdown/` 正俯视帧。每级 4 张 448 × 448 透明 PNG，镜头默认朝右，以格心为旋转轴。三个等级的镜头分别位于格心前方 0.38／0.40／0.41 格。光束、预警和命中闪光由场景绘制。详见[武器朝向与动画素材规范](weapon-art.md)。
+当前地图使用各等级的 `topdown/` 正俯视帧。每级 4 张 448 × 448 透明 PNG，镜头默认朝右，以格心为旋转轴。三个等级的镜头分别位于格心前方 0.38／0.40／0.41 格。光束、预警和命中闪光由场景绘制。详见[武器朝向与动画素材规范](../weapon-art.md)。
 
 | 动作 | 帧 | 说明 |
 | --- | --- | --- |
@@ -33,11 +33,11 @@
 | 蓄力 | `charge` | 镜头变蓝，沿当前朝向显示直线预警。 |
 | 发射 | `fire` | 镜头发出青白强光，光束覆盖沿线路径。 |
 
-俯视帧由内置 ImageGen 生成。提示要求镜头朝右，保持各档设备的机身轮廓和镜头位置，三列分别为米白会议款、带散热栅的高亮款和深灰护框工程款，四行依次为暗镜头、待机微光、蓝色蓄力和青白发射。[旧侧视对照](../../art-source/office-kit/weapons/projector/preview.png)保留作设计参考。运行资源通过 `python -B tools/sync_resources.py` 同步。
+俯视帧由内置 ImageGen 生成。提示要求镜头朝右，保持各档设备的机身轮廓和镜头位置，三列分别为米白会议款、带散热栅的高亮款和深灰护框工程款，四行依次为暗镜头、待机微光、蓝色蓄力和青白发射。[旧侧视对照](../../../art-source/office-kit/weapons/projector/preview.png)保留作设计参考。运行资源通过 `python -B tools/sync_resources.py` 同步。
 
 ## 记录状态
 
-本次仅归并文档，当前参数核对 `assets/scripts/battle/battle.js`；历史素材说明不代表已完成当前全套验收。浏览器手机横屏、H5 构建及微信平台未在本次执行，均待验。通用规则见[索敌与障碍物](targeting-and-obstacles.md)、[受击表现](combat-hit-reactions.md)，资源路径见对应 `art-source/office-kit/` 目录。
+本次仅归并文档，当前参数核对 `assets/scripts/battle/battle.js`；历史素材说明不代表已完成当前全套验收。浏览器手机横屏、H5 构建及微信平台未在本次执行，均待验。通用规则见[索敌与障碍物](../targeting-and-obstacles.md)、[受击表现](../combat-hit-reactions.md)，资源路径见对应 `art-source/office-kit/` 目录。
 
 ## 专属动作规范（由通用美术文档归并）
 

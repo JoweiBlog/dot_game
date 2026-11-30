@@ -10,26 +10,26 @@
 
 | ID | 唯一方案文档 |
 | --- | --- |
-| stapler | [订书机](stapler.md) |
-| projector | [投影仪](projector.md) |
-| messageStorm | [消息风暴](message-storm.md) |
-| paperclip | [回形针弹射器](paperclip.md) |
-| stampCannon | [公章炮](stamp-cannon.md) |
-| shredder | [碎纸机](shredder.md) |
-| coffeeMachine | [咖啡机](coffee-machine.md) |
+| stapler | [订书机](weapons/stapler.md) |
+| projector | [投影仪](weapons/projector.md) |
+| messageStorm | [消息风暴](weapons/message-storm.md) |
+| paperclip | [回形针弹射器](weapons/paperclip.md) |
+| stampCannon | [公章炮](weapons/stamp-cannon.md) |
+| shredder | [碎纸机](weapons/shredder.md) |
+| coffeeMachine | [咖啡机](weapons/coffee-machine.md) |
 
 ## 敌人
 
 | ID | 唯一方案文档 |
 | --- | --- |
-| office-worker | [普通员工](office-worker.md) |
-| blame-shifter | [甩锅侠](blame-shifter.md) |
+| office-worker | [普通员工](enemies/office-worker.md) |
+| blame-shifter | [甩锅侠](enemies/blame-shifter.md) |
 
 ## 关卡
 
 | ID | 唯一方案文档 |
 | --- | --- |
-| level-one | [第一关：办公室准时下班](level-one.md) |
+| level-one | [第一关：办公室准时下班](levels/level-one.md) |
 
 ## 共用规则与专题
 
