@@ -1,17 +1,18 @@
 import {
   _decorator, Canvas, Color, Component, EventMouse, EventTouch, game, Game, Graphics, ImageAsset,
-  input, Input, Label, Layers, Mask, Node, ResolutionPolicy, resources, Sprite,
+  input, Input, Label, Layers, Mask, Node, Rect, ResolutionPolicy, resources, Size, Sprite,
   SpriteFrame, sys, TTFFont, Tween, tween, UITransform, Vec3, view,
 } from 'cc';
 import {
   beamArea, blameRules, canPlace, canRemove, clear, clockOut, coffeeSlow, demoOffice, newBattle, place, removalRefund, rules,
   selectPriorityTarget, startWave, targetCenter, tick, upgrade, weapons,
 } from '../battle/battle.js';
-import { cols, key, rows } from '../config/level-one.js';
-import { teachingOffice } from '../config/teaching-office.js';
+import { cols, rows } from '../config/office-demo.js';
+import { key } from '../config/level-shared.js';
+import { levelOne } from '../config/level-one.js';
 import { DEV } from 'cc/env';
 import { buildWheelSlots, wheelItemRadius } from '../ui/build-wheel-layout.js';
-import { weaponActionLayout } from '../ui/weapon-action-layout.js';
+import { weaponActionButton, weaponActionLayout } from '../ui/weapon-action-layout.js';
 import { createProgressChaserCase } from '../debug/progress-chaser-case.js';
 import { createBlameShifterCase } from '../debug/blame-shifter-case.js';
 import { createMessageStormCase } from '../debug/message-storm-case.js';
@@ -19,18 +20,19 @@ import { EnemySpeechBubble } from './EnemySpeechBubble';
 
 const width = 1120;
 const height = 630;
-const battleHudWidth = 684;
+const hudButtonWidths = { start: 112, pause: 84, next: 116, exit: 88 };
+const hudButtonGap = 8;
+const hudButtonInset = 437;
+const battleHudWidth = hudButtonInset + hudButtonWidths.pause + hudButtonWidths.next + hudButtonWidths.exit + hudButtonGap * 2 + 6;
 const battleHudHeight = 44;
-const teachingHudHeight = 34;
 const menuPanel = { x: 358, y: 183, w: 404, h: 264 };
 const stageCount = 10;
 const progressKey = 'dot-game.cleared-stages.v2';
 const seenKey = 'dot-game.seen-enemies.v1';
-const stages = [teachingOffice];
+const stages = [levelOne];
 const playableDemo = { ...demoOffice, waves: demoOffice.waves.map((wave, i) => ({
   ...wave, count: [10, 14, 18][i], interval: wave.interval + 1,
 })) };
-const tutorialTile = teachingOffice.tutorial.build;
 const enemyGuide = {
   'office-worker': ['普通员工', '抱着文件来找你，沿走道直奔工位。', '特性：稳定行进，无主动技能。', '弱点：在直路旁集中火力。'],
   'blame-shifter': ['甩锅侠', '扛着黑锅来找人接手。', '身边有同事时，他会把这一下甩给别人。', '锅在空中时继续打他，或先清掉同事。'],
@@ -40,12 +42,32 @@ const enemyGuide = {
 type EnemyKind = keyof typeof enemyGuide;
 const weaponEffects = ['直线出针，命中首个目标', '蓄力后发出贯穿光束', '溅出的咖啡使敌人减速',
   '纸屑造成伤害与减速', '盖章造成范围伤害', '在敌人之间弹跳', '向固定方向发消息，可造成眩晕'];
-const cell = 51;
+const furnitureArtScale = .5;
+const levelOneDoubleDeskHeight = 1.75;
+const levelOneFurnitureBounds: Partial<Record<string, Rect>> = {
+  'furniture/desk-double': new Rect(5, 3, 182, 88),
+  'furniture/meeting-round': new Rect(28, 14, 135, 125),
+};
+// Each family uses a common crop so animation frames share the same scale and anchor.
+const levelOneWeaponBounds: Partial<Record<string, Rect>> = {
+  stapler: new Rect(15, 47, 165, 97),
+  projector: new Rect(18, 40, 158, 113),
+  'coffee-machine': new Rect(24, 28, 156, 135),
+  shredder: new Rect(24, 30, 149, 130),
+  'stamp-cannon': new Rect(21, 39, 155, 111),
+  paperclip: new Rect(6, 37, 180, 118),
+  'message-storm': new Rect(8, 8, 177, 177),
+};
+const levelOneWorkerBounds = new Rect(53, 0, 86, 165);
+const levelOneShifterBounds = new Rect(24, 0, 143, 165);
+const levelOneWorkerWidth = .85;
+const levelOneShifterWidth = 1.6;
+const standardCell = 51;
 const standardBoardTop = 90;
-const teachingBoardTop = 62;
-const standardBoardWidth = cols * cell;
-const boardHeight = rows * cell;
-const carpetTile = cell * 1.2;
+const levelOneBoardTop = 62;
+const standardBoardWidth = cols * standardCell;
+const standardBoardHeight = rows * standardCell;
+const carpetTile = standardCell * 1.2;
 const battleHudInset = 12;
 const step = 1 / 60;
 const inventory = [
@@ -80,9 +102,7 @@ const healthGloss = new Color(255, 195, 159, 225);
 const obstacleHealth = [new Color(25, 50, 74), new Color(35, 104, 166),
   new Color(70, 159, 235), new Color(168, 228, 255, 225)];
 const enemyHealth = [healthTrack, healthBase, healthFill, healthGloss];
-const actionWidth = 90;
-const actionHeight = 36;
-const actionGap = 6;
+const { width: actionWidth, height: actionHeight } = weaponActionButton;
 const assets = new Set([
   'carpet/weave-light-vertical', 'carpet/weave-dark-horizontal',
   towerBase,
@@ -118,7 +138,7 @@ declare const wx: undefined | {
   getMenuButtonBoundingClientRect?: () => { left: number; right: number; top: number; bottom: number };
 };
 type Bounds = { x: number; y: number; w: number; h: number };
-type Entity = { art: string; x: number; y: number; w: number; h: number; depthY?: number; anchor?: number; facing?: number; alpha?: number; angle?: number; object?: object };
+type Entity = { art: string; x: number; y: number; w: number; h: number; depthY?: number; anchor?: number; facing?: number; alpha?: number; angle?: number; stretch?: boolean; object?: object };
 type Control = Bounds & { action?: () => void };
 type ObjectAction = 'remove' | 'upgrade';
 const mouseId = -1;
@@ -155,7 +175,6 @@ export class OfficeBattle extends Component {
   private menu: Node | null = null;
   private clearedStages = 0;
   private selectedStage = 0;
-  private tutorial = 0;
   private firstClear = false;
   private seen = new Set<EnemyKind>();
   private enemyIntro: EnemyKind | null = null;
@@ -212,17 +231,22 @@ export class OfficeBattle extends Component {
   private officeSurround!: Node;
   private openingArt!: Sprite;
 
-  private get fullBleedBattle() { return this.ready && this.battle.level === teachingOffice; }
+  private get fullBleedBattle() { return this.ready && this.battle.level === levelOne; }
 
-  private get boardTop() { return this.battle.level === teachingOffice ? teachingBoardTop : standardBoardTop; }
-  private get boardBottom() { return this.boardTop + boardHeight; }
+  private get grid() { return this.battle.level.grid; }
+  private get cell() { return this.grid?.cell ?? standardCell; }
+  private get boardWidth() { return this.grid ? this.grid.cols * this.cell : standardBoardWidth; }
+  private get boardHeight() { return this.grid ? this.grid.rows * this.cell : standardBoardHeight; }
 
-  private get hudHeight() { return this.fullBleedBattle ? teachingHudHeight : battleHudHeight; }
-  private get boardLeft() { return (width - standardBoardWidth) / 2; }
+  private get boardTop() { return this.battle.level === levelOne ? levelOneBoardTop : standardBoardTop; }
+  private get boardBottom() { return this.boardTop + this.boardHeight; }
 
-  private centerX(x: number) { return this.boardLeft + (x + .5) * cell; }
+  private get hudHeight() { return battleHudHeight; }
+  private get boardLeft() { return (width - this.boardWidth) / 2; }
 
-  private centerY(y: number) { return this.boardTop + (y + .5) * cell; }
+  private centerX(x: number) { return this.boardLeft + (x + .5) * this.cell; }
+
+  private centerY(y: number) { return this.boardTop + (y + .5) * this.cell; }
 
   private layoutScreen() {
     const visible = view.getVisibleSize();
@@ -237,7 +261,7 @@ export class OfficeBattle extends Component {
       top = visible.height;
     }
 
-    const frameHeight = this.fullBleedBattle ? this.boardBottom + 8 : height;
+    const frameHeight = this.fullBleedBattle ? levelOneBoardTop + standardBoardHeight + 8 : height;
     const frameWidth = this.fullBleedBattle ? standardBoardWidth : width;
     let scale = 0;
     if (sys.platform === sys.Platform.WECHAT_GAME && typeof wx !== 'undefined') {
@@ -314,13 +338,6 @@ export class OfficeBattle extends Component {
     }
   }
 
-  private drawOfficeColumn(g: Graphics, x: number, y: number, scale = 1) {
-    this.box(g, x - 11 * scale, y - 13 * scale, 25 * scale, 28 * scale, new Color(48, 47, 41, 175));
-    this.box(g, x - 14 * scale, y - 15 * scale, 24 * scale, 25 * scale,
-      new Color(153, 147, 124), new Color(89, 86, 71));
-    this.box(g, x - 11 * scale, y - 12 * scale, 18 * scale, 4 * scale, new Color(217, 202, 163));
-  }
-
   private carpetArt(row: number, col: number) {
     return (row + col) % 2 === 0 ? 'carpet/weave-light-vertical' : 'carpet/weave-dark-horizontal';
   }
@@ -380,7 +397,20 @@ export class OfficeBattle extends Component {
       const artReady = Promise.all(requiredArt.map(name => new Promise<void>((resolve, reject) => {
         resources.load('office/' + name, ImageAsset, (error, image) => {
           if (error) return reject(new Error(name + ': ' + error.message));
-          if (this.isValid) this.frames.set(name, SpriteFrame.createWithImage(image));
+          if (this.isValid) {
+            const frame = SpriteFrame.createWithImage(image);
+            this.frames.set(name, frame);
+            let bounds = levelOneFurnitureBounds[name];
+            if (name.includes('/topdown/')) bounds = levelOneWeaponBounds[name.split('/')[1]];
+            if (name.startsWith('enemies/') && /\/(walk-0[1-4]|hit-01|hit-light|blame-warning|blame-point|blame-point-02)$/.test(name)) {
+              bounds = name.startsWith(blameShifter) ? levelOneShifterBounds : levelOneWorkerBounds;
+            }
+            if (bounds) {
+              const trimmed = frame.clone();
+              trimmed.reset({ rect: bounds, originalSize: new Size(bounds.width, bounds.height) });
+              this.frames.set(name + '-trimmed', trimmed);
+            }
+          }
           resolve();
         });
       })));
@@ -585,7 +615,7 @@ export class OfficeBattle extends Component {
   }
 
   private createWeaponPreview(weapon: Weapon, level: number) {
-    const demo = newBattle({ ...teachingOffice, paths: [[[11, 4], [20, 4]]],
+    const demo = newBattle({ ...levelOne, grid: undefined, paths: [[[11, 4], [20, 4]]],
       lengths: [[9]], routeTotals: [9], createTiles: () => new Map([[key(9, 4), 'free']]), waves: [{ title: '', count: 1, interval: 1, hp: 999, speed: .20, reward: 0 }] });
     place(demo, 9, 4, weapon);
     demo.towers[0].level = level;
@@ -841,9 +871,10 @@ export class OfficeBattle extends Component {
     }
   }
 
-  private drawStageRoute(g: Graphics, bounds: Bounds, playable: boolean, level: typeof teachingOffice) {
+  private drawStageRoute(g: Graphics, bounds: Bounds, playable: boolean, level: typeof levelOne) {
     const { x, y, w, h } = bounds;
     this.box(g, x, y, w, h, new Color(18, 37, 40));
+    const { cols, rows } = level.grid;
     const scale = Math.min((w - 24) / cols, (h - 16) / rows);
     const originX = x + (w - (cols - 1) * scale) / 2 - width / 2;
     const originY = height / 2 - y - (h - (rows - 1) * scale) / 2;
@@ -889,7 +920,6 @@ export class OfficeBattle extends Component {
   private resetBattle() {
     this.battle = newBattle(this.selectedStage === -1 ? playableDemo : stages[this.selectedStage - 1] ?? demoOffice);
     this.firstClear = false;
-    this.tutorial = this.selectedStage === 1 && !this.clearedStages ? 1 : 0;
     this.enemyIntro = null;
     this.selected = null;
     this.paused = false;
@@ -946,13 +976,6 @@ export class OfficeBattle extends Component {
       while (this.elapsed >= step) {
         tick(this.battle, step);
         this.elapsed -= step;
-        if (this.tutorial === 8) {
-          const { x, y } = teachingOffice.tutorial.obstacle;
-          if (this.battle.tiles.get(key(x, y)) === 'free') {
-            this.battle.gold += teachingOffice.tutorial.grant;
-            this.tutorial = 9;
-          }
-        }
         if (this.selectedStage > 0) {
           const newcomer = this.battle.enemies.find(enemy => !this.seen.has(enemy.type as EnemyKind));
           if (newcomer) {
@@ -1031,21 +1054,21 @@ export class OfficeBattle extends Component {
       child.removeFromParent();
       child.destroy();
     }
-    for (let row = 0; this.battle.level !== teachingOffice && row * carpetTile < boardHeight; row++) {
+    for (let row = 0; this.battle.level !== levelOne && row * carpetTile < this.boardHeight; row++) {
       const y = row * carpetTile;
-      const h = Math.min(carpetTile, boardHeight - y);
-      for (let col = 0; col * carpetTile < standardBoardWidth; col++) {
+      const h = Math.min(carpetTile, this.boardHeight - y);
+      for (let col = 0; col * carpetTile < this.boardWidth; col++) {
         const x = col * carpetTile;
-        const w = Math.min(carpetTile, standardBoardWidth - x);
+        const w = Math.min(carpetTile, this.boardWidth - x);
         this.stamp(this.scenery, this.carpetArt(row, col), this.boardLeft + x + w / 2, this.boardTop + y + h / 2, w, h, true);
       }
     }
     this.buildRoad();
-    this.stamp(this.scenery, 'lighting/window-sunlight', this.boardLeft + standardBoardWidth / 2, this.boardTop + boardHeight / 2,
-      standardBoardWidth, boardHeight, true);
-    const xs = [0, this.boardLeft, this.boardLeft + standardBoardWidth, width];
+    this.stamp(this.scenery, 'lighting/window-sunlight', this.boardLeft + this.boardWidth / 2, this.boardTop + this.boardHeight / 2,
+      this.boardWidth, this.boardHeight, true);
+    const xs = [0, this.boardLeft, this.boardLeft + this.boardWidth, width];
     const ys = [battleHudHeight, this.boardTop, this.boardBottom];
-    for (let r = 0; this.battle.level !== teachingOffice && r < 2; r++) {
+    for (let r = 0; this.battle.level !== levelOne && r < 2; r++) {
       for (let c = 0; c < 3; c++) {
         if (r === 1 && c === 1) continue;
         this.stamp(frame, 'glass-' + r + '-' + c, (xs[c] + xs[c + 1]) / 2, (ys[r] + ys[r + 1]) / 2,
@@ -1060,17 +1083,14 @@ export class OfficeBattle extends Component {
 
   private buildRoad() {
     if (this.battle.level.paths === demoOffice.paths) {
-      this.stamp(this.scenery, 'road/office-route-woven', this.boardLeft + standardBoardWidth / 2, this.boardTop + boardHeight / 2,
-        standardBoardWidth, boardHeight, true);
+      this.stamp(this.scenery, 'road/office-route-woven', this.boardLeft + this.boardWidth / 2, this.boardTop + this.boardHeight / 2,
+        this.boardWidth, this.boardHeight, true);
     } else {
       const route = this.child(this.scenery, '中央走道').addComponent(Graphics);
-      const roadTop = this.boardTop + teachingOffice.roadRow * cell;
-      this.box(route, this.boardLeft, roadTop, standardBoardWidth, cell, new Color(75, 68, 58));
-      this.box(route, this.boardLeft, roadTop + 3, standardBoardWidth, 1, new Color(206, 190, 157));
-      this.box(route, this.boardLeft, roadTop + cell - 4, standardBoardWidth, 1, new Color(206, 190, 157));
-      for (const [x, y] of teachingOffice.columns) {
-        this.drawOfficeColumn(route, this.centerX(x), this.centerY(y));
-      }
+      const roadTop = this.boardTop + levelOne.roadRow * this.cell;
+      this.box(route, this.boardLeft, roadTop, this.boardWidth, this.cell, new Color(75, 68, 58));
+      this.box(route, this.boardLeft, roadTop + 3, this.boardWidth, 1, new Color(206, 190, 157));
+      this.box(route, this.boardLeft, roadTop + this.cell - 4, this.boardWidth, 1, new Color(206, 190, 157));
     }
     const arrowPositions = new Set<string>();
     for (const path of this.battle.level.paths) {
@@ -1173,7 +1193,7 @@ export class OfficeBattle extends Component {
     } else {
       this.box(g, x, y, w, h, enabled ? cream : new Color(146, 151, 131), ink);
     }
-    this.label(this.textLayer, 'button-' + text.split(' ')[0], text, x + w / 2, y + h / 2, 17, textColor);
+    this.label(this.textLayer, 'button-' + text.split(' ')[0], text, x + w / 2, y + h / 2, hudStyle ? 20 : 17, textColor);
     this.controls.push({ x, y, w, h, action: enabled ? action : undefined });
   }
 
@@ -1186,17 +1206,17 @@ export class OfficeBattle extends Component {
     const cy = y + actionHeight / 2;
     const alpha = enabled ? 1 : .48;
     const g = this.controlsInk;
-    const chipX = x + 28 - width / 2;
-    const chipY = height / 2 - cy - 10;
-    g.roundRect(chipX, chipY, 62, 20, 8);
+    const chipX = x + 36 - width / 2;
+    const chipY = height / 2 - cy - 13;
+    g.roundRect(chipX, chipY, actionWidth - 36, 26, 9);
     g.fillColor = new Color(39, 34, 25, enabled ? 246 : 165);
     g.fill();
     sprites.icon.node.active = true;
     sprites.coin.node.active = true;
-    this.drawSprite(sprites.icon, { art: 'hud/action-' + kind, x: x + 18, y: cy, w: 36, h: 36, alpha });
-    this.drawSprite(sprites.coin, { art: 'hud/coin', x: x + 79, y: cy, w: 11, h: 11, alpha });
+    this.drawSprite(sprites.icon, { art: 'hud/action-' + kind, x: x + actionHeight / 2, y: cy, w: actionHeight, h: actionHeight, alpha });
+    this.drawSprite(sprites.coin, { art: 'hud/coin', x: x + actionWidth - 14, y: cy, w: 14, h: 14, alpha });
     const amount = (kind === 'remove' ? '+' : '−') + price;
-    this.label(this.textLayer, 'action-price-' + kind, amount, x + 54, cy, 14,
+    this.label(this.textLayer, 'action-price-' + kind, amount, x + 66, cy, 18,
       enabled ? (kind === 'remove' ? refundGreen : cream) : new Color(211, 195, 160));
     this.controls.push({ x, y, w: actionWidth, h: actionHeight, action: enabled ? action : undefined });
   }
@@ -1311,7 +1331,7 @@ export class OfficeBattle extends Component {
   private drawMessageBurst(g: Graphics, screenX: number, screenY: number, radius: number, level: number, age: number) {
     const x = screenX - width / 2, y = height / 2 - screenY;
     const alpha = 1 - age;
-    const reach = radius > 0 ? radius * cell : 10 + level * 3;
+    const reach = radius > 0 ? radius * this.cell : 10 + level * 3;
     if (age < .2) this.drawMessageBubble(g, screenX, screenY, 18 + age * 90, 1 - age / .2);
     const r = reach * Math.min(1, age * 2.4);
     g.circle(x, y, Math.max(1, r));
@@ -1337,9 +1357,9 @@ export class OfficeBattle extends Component {
     const age = effect.total - effect.left;
     const alpha = Math.max(0, 1 - Math.max(0, age - effect.hold) / (effect.total - effect.hold));
     const x = this.centerX(effect.x) - width / 2;
-    const y = height / 2 - this.centerY(effect.y) + effect.fromLift * cell;
+    const y = height / 2 - this.centerY(effect.y) + effect.fromLift * this.cell;
     const toX = this.centerX(effect.toX) - width / 2;
-    const toY = height / 2 - this.centerY(effect.toY) + effect.toLift * cell;
+    const toY = height / 2 - this.centerY(effect.toY) + effect.toLift * this.cell;
     const dx = toX - x, dy = toY - y, length = Math.hypot(dx, dy);
     const nx = -dy / (length || 1), ny = dx / (length || 1);
     const points = [{ x, y }];
@@ -1550,21 +1570,26 @@ export class OfficeBattle extends Component {
     }
     const entities: Entity[] = [];
     const transients: Entity[] = [];
+    const firstLevel = battle.level === levelOne;
     for (const stain of battle.coffeeStains) {
       const alpha = Math.min(1, (stain.expiresAt - battle.clock) / .25);
       const age = battle.clock - stain.createdAt;
       const x = this.centerX(stain.x), y = this.centerY(stain.y);
-      const angle = Math.atan2(stain.dy, stain.dx), radius = stain.radius * cell;
+      const angle = Math.atan2(stain.dy, stain.dx), radius = stain.radius * this.cell;
       if (age > 0) this.drawCoffeePuddle(ground, x, y, angle, radius, age, alpha, stain.shapePhase);
       if (age < .28) this.drawCoffeeSpray(overlay, x, y, angle, radius, age / .28, stain.level);
     }
     for (const object of battle.obstacles) {
-      const art = 'furniture/' + object.type;
-      const visualHeight = this.frames.get(art)!.originalSize.height / 2;
-      const x = this.boardLeft + (object.x + object.w / 2) * cell;
-      const y = this.boardTop + (object.y + object.h) * cell;
+      const sourceArt = 'furniture/' + object.type;
+      const art = firstLevel && levelOneFurnitureBounds[sourceArt] ? sourceArt + '-trimmed' : sourceArt;
+      const size = this.frames.get(art)!.originalSize;
+      const visualWidth = firstLevel ? object.w * this.cell : size.width * furnitureArtScale;
+      const tallerDesk = firstLevel && object.type === 'desk-double';
+      const visualHeight = tallerDesk ? levelOneDoubleDeskHeight * this.cell : visualWidth * size.height / size.width;
+      const x = this.boardLeft + (object.x + object.w / 2) * this.cell;
+      const y = this.boardTop + (object.y + object.h) * this.cell;
       entities.push({ art, x, y,
-        w: object.w * cell, h: visualHeight, anchor: 1, object });
+        w: visualWidth, h: visualHeight, stretch: tallerDesk, anchor: 1, object });
       this.healthBar(overlay, x, y - visualHeight - 8, object.hp, object.maxHp, obstacleHealth);
     }
     for (const [x, y] of this.battle.level.entrances)
@@ -1590,10 +1615,14 @@ export class OfficeBattle extends Component {
           : time % 1.8 >= 1.35 ? 'idle-glow' : 'idle-open';
         if (tower.fire) {
           const tier = tower.weapon.levels[tower.level];
-          this.drawBeam(ground, beamArea(tower), 1 - tower.fire / tower.weapon.beam.windup, true, tier.glow, tower.level);
+          this.drawBeam(ground, beamArea(tower, battle.level.grid), 1 - tower.fire / tower.weapon.beam.windup, true, tier.glow, tower.level);
         }
       }
-      const art = towerArt(tower.weapon.levels[tower.level].art, pose);
+      const sourceArt = towerArt(tower.weapon.levels[tower.level].art, pose);
+      const art = firstLevel && this.frames.has(sourceArt + '-trimmed') ? sourceArt + '-trimmed' : sourceArt;
+      const towerWidth = firstLevel ? tower.w * this.cell : standardCell;
+      const towerSize = this.frames.get(art)!.originalSize;
+      const towerHeight = firstLevel ? towerWidth * towerSize.height / towerSize.width : standardCell;
       let idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
       const direction = tower.weapon.message ? 0 : Math.atan2(tower.aimY, tower.aimX);
       const kick = tower.weapon.chain ? tower.flash / .14 * 4 : tower.weapon.stamp ? tower.flash / .18 * 7 : tower.weapon.paper ? tower.flash / .16 * 4 : 0;
@@ -1622,8 +1651,8 @@ export class OfficeBattle extends Component {
         }
       }
       // Keep the base and body at the same depth while recoil moves the sprite.
-      entities.push({ art: towerBase, x, y, w: cell, h: cell });
-      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick - (tower.weapon.message ? 2 + Math.sin(time * 3) : 0), w: cell, h: cell, depthY: y,
+      entities.push({ art: towerBase, x, y, w: towerWidth, h: firstLevel ? tower.h * this.cell : standardCell });
+      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick - (tower.weapon.message ? 2 + Math.sin(time * 3) : 0), w: towerWidth, h: towerHeight, depthY: y,
         angle: -direction * 180 / Math.PI + idleSway, object: tower });
     }
     const meetingCard = (x: number, y: number, alpha = 255) => {
@@ -1697,17 +1726,23 @@ export class OfficeBattle extends Component {
         meetingCard(badgeX, badgeY);
       }
       if ((enemy.meetingBoostUntil ?? 0) > battle.clock) meetingCard(x, y - 65);
-      const art = enemyArt(enemy.type) + pose;
-      entities.push({ art, x, y, w: enemy.type === 'blame-shifter' ? 72 : 67, h: 62, anchor: 352 / 384, facing, object: enemy,
+      const shifter = enemy.type === 'blame-shifter';
+      const sourceArt = enemyArt(enemy.type) + pose;
+      const art = firstLevel && this.frames.has(sourceArt + '-trimmed') ? sourceArt + '-trimmed' : sourceArt;
+      const enemyWidth = firstLevel ? this.cell * (shifter ? levelOneShifterWidth : levelOneWorkerWidth) : shifter ? 72 : 67;
+      const enemySize = this.frames.get(art)!.originalSize;
+      const enemyHeight = firstLevel ? enemyWidth * enemySize.height / enemySize.width : 62;
+      const barY = y - (firstLevel ? enemyHeight * .88 + 5 : 55);
+      entities.push({ art, x, y, w: enemyWidth, h: enemyHeight, anchor: 352 / 384, facing, object: enemy,
         angle: sprinting ? -facing * 9 : (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
-      this.healthBar(overlay, x, y - 55, enemy.hp, enemy.stats.hp, enemyHealth);
+      this.healthBar(overlay, x, barY, enemy.hp, enemy.stats.hp, enemyHealth);
       if (enemy.speech.text && enemy.speech.until > battle.clock) {
         const bubble = this.speechPool[speechCount] ??= new EnemySpeechBubble(
           this.speechLayer, this.frames.get('hud/speech-body')!, this.frames.get('hud/speech-tail')!,
           this.chineseFont,
         );
-        bubble.show(enemy.speech.text, x - width / 2, height / 2 - (y - 58),
-          this.boardLeft - width / 2, this.boardLeft + standardBoardWidth - width / 2, height / 2 - 47);
+        bubble.show(enemy.speech.text, x - width / 2, height / 2 - (barY - 3),
+          this.boardLeft - width / 2, this.boardLeft + this.boardWidth - width / 2, height / 2 - 47);
         speechCount++;
       }
     }
@@ -1734,7 +1769,7 @@ export class OfficeBattle extends Component {
       const lift = Math.sin(progress * Math.PI) * 22;
       const px = this.centerX(pan.x), py = this.centerY(pan.y) - 23 - lift;
       transients.push({ art: blameShifter + 'pan', x: px, y: py,
-        w: 43, h: 37, angle: (battle.clock - pan.bornAt) * 420 });
+        w: 54, h: 46.5, angle: (battle.clock - pan.bornAt) * 420 });
 
     }
     for (const shell of battle.stampShells) {
@@ -1753,7 +1788,13 @@ export class OfficeBattle extends Component {
       const x = this.centerX(effect.x), y = this.centerY(effect.y);
       const alpha = effect.left / effect.total;
       if (effect.type === 'down') {
-        entities.push({ art: enemyArt(effect.enemyType) + 'death-03', x, y: y + 12, w: 67, h: 62, anchor: 352 / 384,
+        const art = enemyArt(effect.enemyType) + 'death-03';
+        const size = this.frames.get(art)!.originalSize;
+        const shifter = effect.enemyType === 'blame-shifter';
+        const liveWidth = shifter ? levelOneShifterWidth : levelOneWorkerWidth;
+        const liveBounds = shifter ? levelOneShifterBounds : levelOneWorkerBounds;
+        const scale = this.cell * liveWidth / liveBounds.width;
+        entities.push({ art, x, y: y + 12, w: firstLevel ? size.width * scale : 67, h: firstLevel ? size.height * scale : 62, anchor: 352 / 384,
           facing: effect.facing, alpha: Math.min(1, effect.left / .24) });
       } else if (effect.type === 'meeting-invite') {
         meetingCard(this.centerX(effect.x + (effect.toX - effect.x) * (1 - alpha)),
@@ -1774,10 +1815,10 @@ export class OfficeBattle extends Component {
       } else if (effect.type === 'paperclip-arc') {
         this.drawPaperclipArc(overlay, effect);
       } else if (effect.type === 'stamp-blast') {
-        this.drawStampBlast(ground, overlay, x, y, effect.radius * cell, effect.level, 1 - alpha);
+        this.drawStampBlast(ground, overlay, x, y, effect.radius * this.cell, effect.level, 1 - alpha);
       } else if (effect.type === 'paper') {
         this.drawPaperBurst(overlay, x, y, Math.atan2(effect.dy, effect.dx),
-          effect.radius * cell, effect.angle, effect.level, 1 - alpha, effect.seed);
+          effect.radius * this.cell, effect.angle, effect.level, 1 - alpha, effect.seed);
       } else if (effect.type === 'coffee-hit') {
         const cx = x - width / 2, cy = height / 2 - y;
         const age = 1 - alpha;
@@ -1801,19 +1842,8 @@ export class OfficeBattle extends Component {
         this.range(overlay, goalX, goalY - 32, .45 + .55 * (1 - alpha), new Color(243, 78, 57, 115 * alpha));
       }
     }
-    if (this.active() && this.selectedStage !== 0) {
-      ground.fillColor = new Color(30, 62, 56, 106);
-      for (let y = 0; y < rows; y++) {
-        for (let x = 0; x < cols; x++) {
-          if (battle.tiles.get(key(x, y)) !== 'free') continue;
-          const cx = this.centerX(x) - width / 2;
-          const cy = height / 2 - this.centerY(y);
-          ground.rect(cx - 4, cy - 1, 8, 2);
-          ground.rect(cx - 1, cy - 4, 2, 8);
-        }
-      }
-      ground.fill();
-      if (this.buildTile) this.placementMarker(overlay, this.buildTile.x, this.buildTile.y, 1, 1);
+    if (this.active() && this.selectedStage !== 0 && this.buildTile) {
+      this.placementMarker(overlay, this.buildTile.x, this.buildTile.y, 1, 1);
     }
     if (this.selected && this.active()) {
       const { x, y, w, h } = this.selected;
@@ -1836,7 +1866,7 @@ export class OfficeBattle extends Component {
     for (const [index, entity] of entities.entries()) {
       const sprite = this.actorPool[index] ??= this.sprite(this.actors, 'Entity ' + index);
       sprite.node.active = true;
-      const bounds = this.drawSprite(sprite, entity);
+      const bounds = this.drawSprite(sprite, entity, entity.stretch);
       if (entity.object) this.objectHits.push({ bounds, object: entity.object });
     }
     for (let i = entities.length; i < this.actorPool.length; i++) this.actorPool[i].node.active = false;
@@ -1845,36 +1875,19 @@ export class OfficeBattle extends Component {
   }
 
   private placementMarker(g: Graphics, x: number, y: number, w: number, h: number) {
-    const x0 = this.boardLeft + x * cell + 3 - width / 2;
-    const y0 = height / 2 - this.boardTop - (y + h) * cell + 3;
-    const cx = x0 + (w * cell - 6) / 2;
-    const cy = y0 + (h * cell - 6) / 2;
-    g.roundRect(x0, y0, w * cell - 6, h * cell - 6, 6);
+    const x0 = this.boardLeft + x * this.cell + 3 - width / 2;
+    const y0 = height / 2 - this.boardTop - (y + h) * this.cell + 3;
+    g.roundRect(x0, y0, w * this.cell - 6, h * this.cell - 6, 6);
     g.fillColor = new Color(0, 0, 0, 77);
     g.fill();
     this.dashedFootprint(g, x, y, w, h, new Color(255, 246, 224));
-
-    g.lineCap = Graphics.LineCap.ROUND;
-    for (const [dx, dy, color] of [
-      [1, -1, new Color(31, 25, 18, 170)],
-      [0, 0, new Color(255, 248, 225)],
-    ] as const) {
-      g.strokeColor = color;
-      g.lineWidth = 3.5;
-      g.moveTo(cx + dx - 6, cy + dy);
-      g.lineTo(cx + dx + 6, cy + dy);
-      g.moveTo(cx + dx, cy + dy - 6);
-      g.lineTo(cx + dx, cy + dy + 6);
-      g.stroke();
-    }
-    g.lineCap = Graphics.LineCap.BUTT;
   }
 
   private dashedFootprint(g: Graphics, x: number, y: number, w: number, h: number, color: Color, fill?: Color) {
-    const x0 = this.boardLeft + x * cell + 3 - width / 2;
-    const y0 = height / 2 - this.boardTop - (y + h) * cell + 3;
-    const x1 = x0 + w * cell - 6;
-    const y1 = y0 + h * cell - 6;
+    const x0 = this.boardLeft + x * this.cell + 3 - width / 2;
+    const y0 = height / 2 - this.boardTop - (y + h) * this.cell + 3;
+    const x1 = x0 + w * this.cell - 6;
+    const y1 = y0 + h * this.cell - 6;
     const cx = (x0 + x1) / 2;
     const cy = (y0 + y1) / 2;
     const corner = 9;
@@ -1908,7 +1921,7 @@ export class OfficeBattle extends Component {
 
   private drawBeam(g: Graphics, beam: ReturnType<typeof beamArea>, age: number, charging: boolean, glow: number, level: number) {
     const x = this.centerX(beam.x) - width / 2, y = height / 2 - this.centerY(beam.y);
-    const length = beam.length * cell, spread = beam.width * cell;
+    const length = beam.length * this.cell, spread = beam.width * this.cell;
     const fx = beam.dx, fy = -beam.dy, sx = -fy, sy = fx;
     const move = (along: number, across: number) => g.moveTo(x + fx * along + sx * across, y + fy * along + sy * across);
     const line = (along: number, across: number) => g.lineTo(x + fx * along + sx * across, y + fy * along + sy * across);
@@ -1990,7 +2003,7 @@ export class OfficeBattle extends Component {
   }
 
   private range(g: Graphics, x: number, y: number, radius: number, color: Color) {
-    g.circle(x - width / 2, height / 2 - y, radius * cell);
+    g.circle(x - width / 2, height / 2 - y, radius * this.cell);
     g.fillColor = color;
     g.fill();
   }
@@ -2001,7 +2014,7 @@ export class OfficeBattle extends Component {
     const enter = Math.min(1, age / .3);
     const scale = .58 + .42 * (1 - (1 - enter) ** 3);
     const opacity = Math.min(1, (1.85 - age) / .25);
-    const centerY = this.boardTop + boardHeight / 2;
+    const centerY = this.boardTop + this.boardHeight / 2;
     const panelWidth = 356 * scale;
     const panelHeight = 53 * scale;
     const g = this.controlsInk;
@@ -2024,7 +2037,7 @@ export class OfficeBattle extends Component {
     const edge = new Color(70, 113, 106);
     const hudX = this.fullBleedBattle ? this.safeHudLeft + battleHudInset : -this.sideSpace;
     const bodyLeft = this.boardLeft;
-    const bodyRight = this.boardLeft + standardBoardWidth;
+    const bodyRight = this.boardLeft + this.boardWidth;
     const bodyBottom = this.boardBottom;
     const frameColor = new Color(26, 55, 60);
     if (!this.fullBleedBattle && this.sideSpace > 0) {
@@ -2033,16 +2046,18 @@ export class OfficeBattle extends Component {
       this.box(g, hudX, bodyBottom, this.safeContentWidth, 18, frameColor, edge);
     }
     if (!this.fullBleedBattle) {
-      this.box(g, bodyLeft - 2, this.boardTop, 2, boardHeight, edge);
-      this.box(g, bodyRight, this.boardTop, 2, boardHeight, edge);
+      this.box(g, bodyLeft - 2, this.boardTop, 2, this.boardHeight, edge);
+      this.box(g, bodyRight, this.boardTop, 2, this.boardHeight, edge);
     }
     const hudCenter = this.hudHeight / 2;
-    const actionHeight = this.hudHeight - 10;
-    const actionX = hudX + 437;
-    const actionY = hudCenter - actionHeight / 2;
+    const hudButtonHeight = this.hudHeight - 4;
+    const actionX = hudX + hudButtonInset;
+    const actionY = hudCenter - hudButtonHeight / 2;
     const showNextWave = phase === 'running' && nextWaveAt !== null;
-    const exitX = phase === 'ready' ? actionX + 99 : showNextWave ? actionX + 172 : actionX + 70;
-    const panelWidth = this.selectedStage === 0 ? battleHudWidth : exitX - hudX + 75;
+    const nextX = actionX + hudButtonWidths.pause + hudButtonGap;
+    const exitX = phase === 'ready' ? actionX + hudButtonWidths.start + hudButtonGap
+      : showNextWave ? nextX + hudButtonWidths.next + hudButtonGap : nextX;
+    const panelWidth = this.selectedStage === 0 ? battleHudWidth : exitX - hudX + hudButtonWidths.exit + 6;
     this.hudPlate(g, hudX, 2, panelWidth, this.hudHeight - 4, 5, new Color(8, 34, 42), new Color(61, 106, 109));
     this.hudPlate(g, hudX + 4, 5, 423, this.hudHeight - 10, 4, new Color(10, 39, 47), new Color(35, 75, 80));
     this.box(g, hudX + 8, 3, panelWidth - 16, 1, new Color(114, 151, 150, 95));
@@ -2069,48 +2084,41 @@ export class OfficeBattle extends Component {
     }
 
     if (this.selectedStage !== 0 && (phase === 'ready' || phase === 'running')) {
-      this.button('退出', exitX, actionY, 69, actionHeight, () => {
+      this.button('退出', exitX, actionY, hudButtonWidths.exit, hudButtonHeight, () => {
         this.pausedBeforeExit = this.paused;
         this.paused = true;
         this.buildTile = null;
         this.exitPrompt = true;
       }, true, 'primary');
     }
-    if (phase === 'ready') this.button('开始防守', actionX, actionY, 91, actionHeight, () => {
+    if (phase === 'ready') this.button('开始防守', actionX, actionY, hudButtonWidths.start, hudButtonHeight, () => {
       startWave(this.battle);
-      if (this.tutorial === 6) {
-        this.tutorial = 7;
-        this.battle.nextSpawnAt = this.battle.nextBatchAt = Infinity;
-      }
-    }, this.tutorial === 0 || this.tutorial === 6, 'neutral');
+    }, true, 'neutral');
     if (phase === 'running') {
-      this.button(this.paused ? '继续' : '暂停', actionX, actionY, 62, actionHeight,
+      this.button(this.paused ? '继续' : '暂停', actionX, actionY, hudButtonWidths.pause, hudButtonHeight,
         () => { this.paused = !this.paused; this.buildTile = null; }, true, 'neutral');
       if (nextWaveAt === null) {
-        if (!this.tutorial) this.waveBanner(wave, clock);
+        this.waveBanner(wave, clock);
       } else {
         const seconds = Math.max(1, Math.min(rules.waveBreak, Math.ceil(nextWaveAt - clock)));
-        this.button('下一波 ' + seconds + ' 秒', hudX + 505, actionY, 94, actionHeight,
+        this.button('下一波 ' + seconds + ' 秒', nextX, actionY, hudButtonWidths.next, hudButtonHeight,
           () => { startWave(this.battle); }, !this.paused, 'neutral');
       }
     }
-    if (this.selected?.type === 'tower' && this.active() && this.tutorial !== 5) {
+    if (this.selected?.type === 'tower' && this.active()) {
       const selected = this.selected;
       const next = selected.type === 'tower' && selected.weapon.levels[selected.level + 1];
       const layout = weaponActionLayout({
-        x: this.boardLeft + selected.x * cell, y: this.boardTop + selected.y * cell,
-        w: selected.w * cell, h: selected.h * cell,
-      }, { left: this.boardLeft + 4, right: this.boardLeft + standardBoardWidth - 4, top: this.fullBleedBattle ? this.boardTop + 4 : 48, bottom: this.boardBottom - 4 },
-      { width: actionWidth, height: actionHeight, gap: actionGap });
-      this.objectAction('remove', removalRefund(selected), layout.remove.x, layout.remove.y, canRemove(this.battle, selected) && !this.tutorial,
+        x: this.boardLeft + selected.x * this.cell, y: this.boardTop + selected.y * this.cell,
+        w: selected.w * this.cell, h: selected.h * this.cell,
+      }, { left: this.boardLeft + 4, right: this.boardLeft + this.boardWidth - 4,
+        top: this.fullBleedBattle ? this.boardTop + 4 : 48, bottom: this.boardBottom - 4 });
+      this.objectAction('remove', removalRefund(selected), layout.remove.x, layout.remove.y, canRemove(this.battle, selected),
         () => { if (clear(this.battle, selected)) this.selected = null; });
       if (next) this.objectAction('upgrade', next.cost, layout.upgrade.x, layout.upgrade.y, balance >= next.cost,
-        () => {
-          if (upgrade(this.battle, selected) && this.tutorial === 4) this.tutorial = 5;
-        });
+        () => { upgrade(this.battle, selected); });
     }
     this.renderBuildWheel();
-    if (this.tutorial && !this.exitPrompt) this.drawTutorial();
     if (this.exitPrompt) this.drawExitPrompt();
     this.introArt.node.active = !!this.enemyIntro;
     if (this.enemyIntro) this.drawEnemyIntro(this.enemyIntro);
@@ -2124,7 +2132,7 @@ export class OfficeBattle extends Component {
     this.buildShade.node.active = this.buildWheel.active = open;
     if (!tile || !open) return;
     const tx = this.centerX(tile.x), ty = this.centerY(tile.y);
-    const slots = buildWheelSlots({ x: tx, y: ty }, { x: this.boardLeft, y: this.boardTop, w: standardBoardWidth, h: boardHeight });
+    const slots = buildWheelSlots({ x: tx, y: ty }, { x: this.boardLeft, y: this.boardTop, w: this.boardWidth, h: this.boardHeight });
     const age = this.visualTime - this.buildOpenedAt;
     this.drawSprite(this.buildShade, { art: 'hud/build-wheel-shade', x: tx, y: ty,
       w: 370, h: 370, alpha: Math.min(1, age / .11) });
@@ -2159,40 +2167,10 @@ export class OfficeBattle extends Component {
         action: available && life === 1 ? () => {
           if (!this.active() || !place(this.battle, tile.x, tile.y, weapon)) return;
           this.buildTile = null;
-          if (this.tutorial === 2) this.tutorial = 3;
-          else if (this.tutorial === 9) {
-            this.tutorial = 0;
-            this.battle.waveStartedAt = this.battle.clock;
-            this.battle.nextSpawnAt = this.battle.nextBatchAt = this.battle.clock + rules.waveWarning;
-          }
         } : undefined,
       });
     }
     for (let i = this.loadout.length; i < this.buildIcons.length; i++) this.buildIcons[i].node.active = false;
-  }
-
-  private drawTutorial() {
-    const messages = ['', '先看金币，再点高亮的空地', '点击订书机建造，花费 40 金币',
-      '点击刚放下的订书机', '确认金币充足，点击升级', '拆除会返还一半投入，本座可返还 ' + (this.selected ? removalRefund(this.selected) : 0) + ' 金币',
-      '准备好了，点击开始防守',
-      '点高亮绿植，蓝色血条代表可攻击的障碍物', '订书机正在攻击绿植，打掉后可以建造',
-      '绿植已清除，补贴 5 金币，点原位置再建一座'];
-    const g = this.controlsInk;
-    const hintHeight = this.boardTop - this.hudHeight;
-    this.box(g, 315, this.hudHeight, 490, hintHeight, new Color(13, 41, 43, 247));
-    this.label(this.textLayer, 'tutorialHint', messages[this.tutorial], 560, this.hudHeight + hintHeight / 2, 15, gold);
-    if (this.tutorial === 1) this.placementMarker(this.worldInk, tutorialTile.x, tutorialTile.y, 1, 1);
-    if (this.tutorial >= 7) {
-      const { x, y } = teachingOffice.tutorial.obstacle;
-      if (this.tutorial === 9) this.placementMarker(this.worldInk, x, y, 1, 1);
-      else this.dashedFootprint(this.worldInk, x, y, 1, 1, gold);
-    }
-    if (this.tutorial === 5) {
-      this.controls.length = 0;
-      this.box(g, 329, 238, 462, 140, new Color(18, 48, 53), gold);
-      this.label(this.textLayer, 'tutorialRemove', messages[5], 560, 275, 20);
-      this.button('知道了', 488, 321, 144, 38, () => { this.tutorial = 6; this.selected = null; });
-    }
   }
 
   private drawEnemyIntro(kind: EnemyKind) {
@@ -2235,7 +2213,7 @@ export class OfficeBattle extends Component {
     const enter = Math.min(1, age / .42);
     if (enter <= 0) return;
     const ease = 1 - (1 - enter) ** 3;
-    this.box(g, this.boardLeft, this.boardTop, standardBoardWidth, boardHeight, new Color(6, 25, 30, 214 * ease));
+    this.box(g, this.boardLeft, this.boardTop, this.boardWidth, this.boardHeight, new Color(6, 25, 30, 214 * ease));
     const panelY = 224 + 22 * (1 - ease);
     this.box(g, 350, panelY, 420, 181, new Color(18, 48, 53, 246 * ease),
       new Color(249, 209, 119, 210 * ease));
@@ -2268,8 +2246,8 @@ export class OfficeBattle extends Component {
   }
 
   private tile(p: Point) {
-    const x = Math.floor((p.x - this.boardLeft) / cell), y = Math.floor((p.y - this.boardTop) / cell);
-    return x >= 0 && x < cols && y >= 0 && y < rows ? { x, y } : null;
+    const x = Math.floor((p.x - this.boardLeft) / this.cell), y = Math.floor((p.y - this.boardTop) / this.cell);
+    return x >= 0 && x < (this.grid?.cols ?? cols) && y >= 0 && y < (this.grid?.rows ?? rows) ? { x, y } : null;
   }
 
   private contains(p: Point, x: number, y: number, w: number, h: number) {
@@ -2348,38 +2326,7 @@ export class OfficeBattle extends Component {
       control.action?.();
       return;
     }
-    if (!this.active() || this.tutorial === 5 || (this.fullBleedBattle && !tile)) return;
-    if (this.tutorial === 1 || this.tutorial === 2) {
-      if (tile?.x === tutorialTile.x && tile.y === tutorialTile.y) {
-        this.buildTile = tile;
-        this.buildOpenedAt = this.visualTime;
-        this.tutorial = 2;
-      }
-      return;
-    }
-    if (this.tutorial === 3 || this.tutorial === 4) {
-      if (tile?.x === tutorialTile.x && tile.y === tutorialTile.y) {
-        this.selected = this.battle.tiles.get(key(tile.x, tile.y));
-        this.tutorial = 4;
-      }
-      return;
-    }
-    if (this.tutorial >= 7) {
-      const { x, y } = teachingOffice.tutorial.obstacle;
-      if (this.tutorial === 8) return;
-      const target = this.battle.tiles.get(key(x, y));
-      const atTile = tile?.x === x && tile.y === y;
-      if (this.tutorial === 7 && target?.kind === 'obstacle') {
-        const hit = this.objectHits.find(entry => entry.object === target);
-        if (atTile || (hit && this.contains(point, hit.bounds.x, hit.bounds.y, hit.bounds.w, hit.bounds.h))) {
-          if (selectPriorityTarget(this.battle, target)) this.tutorial = 8;
-        }
-      } else if (this.tutorial === 9 && atTile && target === 'free') {
-        this.buildTile = { x, y };
-        this.buildOpenedAt = this.visualTime;
-      }
-      return;
-    }
+    if (!this.active() || (this.fullBleedBattle && !tile)) return;
     this.buildTile = null;
     let item = tile && this.battle.tiles.get(key(tile.x, tile.y));
     for (let i = this.objectHits.length - 1; i >= 0; i--) {

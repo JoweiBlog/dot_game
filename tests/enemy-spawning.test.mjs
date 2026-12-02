@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newBattle, rules, startWave, tick } from '../assets/scripts/battle/battle.js';
-import { paths } from '../assets/scripts/config/level-one.js';
+import { paths } from '../assets/scripts/config/office-demo.js';
 
 test('a three-enemy batch staggers arrivals and waits for the entrance to clear', t => {
   t.mock.method(Math, 'random', () => .99);

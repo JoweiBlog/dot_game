@@ -12,10 +12,14 @@ function build() {
   const installedCreator = 'C:/ProgramData/cocos/editors/Creator/3.8.8/CocosCreator.exe';
   const creator = process.env.COCOS_CREATOR
     || (process.platform === 'win32' && existsSync(installedCreator) ? installedCreator : 'CocosCreator');
+  // An inherited ELECTRON_RUN_AS_NODE makes Creator run as plain Node and reject --project.
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
   const result = spawnSync(creator, ['--project', '.', '--build', 'configPath=tools/wechatgame-build.json'], {
     cwd: project,
     stdio: 'inherit',
     windowsHide: true,
+    env,
   });
   if (result.error) throw result.error;
   if (result.status !== 36) throw new Error('Cocos Creator build failed (exit ' + (result.status ?? result.signal) + ').');

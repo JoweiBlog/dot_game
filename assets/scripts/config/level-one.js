@@ -1,111 +1,58 @@
-// The floor plan follows the approved reference, snapped to playable cells.
-export const paths = [
-  [[0,2],[9,2],[9,1],[11,1],[11,2],[16,2],[16,5],[20,5]],
-  [[0,6],[2,6],[2,7],[5,7],[5,6],[8,6],[8,8],[12,8],[12,6],[16,6],[16,5],[20,5]],
-];
-export const cols = 21,
-  rows = 10;
-export const key = (x, y) => `${x},${y}`;
-export const roads = new Map();
-export const roadDirections = new Map();
-// Use actual path connections rather than neighboring road cells to choose the road sprite.
-export const lengths = paths.map((path) =>
-  path.slice(1).map(([x, y], i) => {
-    const [a, b] = path[i];
-    const dx = Math.sign(x - a),
-      dy = Math.sign(y - b);
-    const outgoing = dx === 1 ? 2 : dx === -1 ? 8 : dy === 1 ? 4 : 1;
-    const incoming = outgoing < 4 ? outgoing * 4 : outgoing / 4;
-    const length = Math.abs(x - a) + Math.abs(y - b);
-    for (let n = 0; n <= length; n++) {
-      const id = key(a + dx * n, b + dy * n);
-      if (n < length) roadDirections.set(id, outgoing);
-      roads.set(
-        id,
-        (roads.get(id) ?? 0) |
-          (n > 0 ? incoming : 0) |
-          (n < length ? outgoing : 0),
-      );
-    }
-    return length;
-  }),
-);
-export const entrances = paths.map((path) => path[0]);
-export const exit = [18, 5], goal = [20, 5];
-const furniture = [
-  ['meeting-long', 6, 3, 4, 2],
-  ['meeting-round', 18, 7, 3, 2],
-  ['desk-single', 1, 4, 2, 2],
-  ['desk-single', 3, 4, 2, 2],
-  ['desk-single', 10, 3, 2, 2],
-  ['desk-single', 13, 4, 2, 2],
-  ['desk-single', 18, 1, 2, 2],
-  ['desk-single', 5, 8, 2, 2],
-  ['desk-double', 13, 8, 4, 2],
-  ['plant-single', 0, 0, 1, 1],
-  ['plant-single', 2, 3, 1, 1],
-  ['plant-single', 20, 3, 1, 1],
-  ['plant-single', 4, 6, 1, 1],
-  ['plant-single', 9, 7, 1, 1],
-  ['plant-single', 17, 6, 1, 1],
-  ['plant-single', 0, 8, 1, 1],
-  ['planter-short', 3, 1, 2, 1],
-  ['planter-long', 12, 3, 3, 1],
-  ['cabinet-long', 1, 0, 3, 1],
-  ['cabinet-long', 6, 0, 3, 1],
-  ['cabinet-long', 12, 0, 3, 1],
-  ['cabinet-long', 17, 0, 3, 1],
-  ['cabinet-short', 3, 9, 2, 1],
-  ['cabinet-long', 9, 9, 3, 1],
-  ['cabinet-long', 18, 9, 3, 1],
-];
-const obstacleHealth = {
-  'plant-single': 24,
-  'planter-short': 36,
-  'planter-long': 48,
-  'cabinet-short': 36,
-  'cabinet-long': 48,
-  'desk-single': 48,
-  'desk-double': 72,
-  'meeting-round': 60,
-  'meeting-long': 72,
-};
-export function footprint(x, y, w, h) {
-  return Array.from({ length: w * h }, (_, i) =>
-    key(x + (i % w), y + Math.floor(i / w)),
-  );
-}
-const layout = new Map();
-const fixtures = new Set([
-  ...entrances.map(([x, y]) => key(x, y - 1)),
-  ...footprint(goal[0] - 2, goal[1] - 1, 3, 3),
-]);
-for (let y = 0; y < rows; y++)
-  for (let x = 0; x < cols; x++) {
-    const id = key(x, y);
-    layout.set(id, roads.has(id) ? 'road' : fixtures.has(id) ? 'protected' : null);
-  }
-function addFurniture(type, x, y, w, h) {
-  const cells = footprint(x, y, w, h);
-  if (cells.some((id) => layout.get(id) !== null))
-    throw new Error('Invalid furniture placement');
-  const maxHp = obstacleHealth[type];
-  const object = { id: `office-${x}-${y}`, kind: 'obstacle', type, x, y, w, h, cells, maxHp };
-  for (const id of cells) layout.set(id, object);
-}
-for (const item of furniture) addFurniture(...item);
-// Carpet that remains after placing furniture and fixed fixtures is buildable.
-for (const [id, tile] of layout) {
-  if (tile === null) layout.set(id, 'free');
-}
+import { footprint, key, obstacleHealth } from './level-shared.js';
 
-// Each occupied cell points to the same object, so any cell selects the entire item.
-export function createLevelTiles() {
-  const tiles = new Map(layout);
-  for (const tile of new Set(layout.values())) {
-    if (tile?.kind !== 'obstacle') continue;
-    const obstacle = { ...tile, hp: tile.maxHp };
-    for (const id of obstacle.cells) tiles.set(id, obstacle);
+const grid = { cols: 17, rows: 8, cell: 61.2 };
+const roadRow = Math.floor(grid.rows / 2);
+const goal = [grid.cols - 1, roadRow];
+const paths = [[[0, roadRow], goal]];
+
+const furniture = [
+  ['cabinet-short', 0, 2, 2, 1],
+  ['desk-double', 2, 1, 3, 2],
+  ['desk-single', 5, 1, 2, 2],
+  ['planter-short', 7, 1, 2, 1],
+  ['desk-double', 10, 1, 3, 2],
+  ['desk-single', 13, 1, 2, 2],
+  ['cabinet-short', 15, 2, 2, 1],
+  ['plant-single', 1, roadRow - 1, 1, 1],
+  ['plant-single', 5, roadRow - 1, 1, 1],
+  ['plant-single', 10, roadRow - 1, 1, 1],
+  ['plant-single', 3, roadRow + 1, 1, 1],
+  ['plant-single', 11, roadRow + 1, 1, 1],
+  ['planter-short', 0, 7, 2, 1],
+  ['meeting-round', 3, 6, 2, 2],
+  ['desk-single', 5, 6, 2, 2],
+  ['desk-double', 10, 6, 3, 2],
+  ['planter-long', 14, 7, 3, 1],
+];
+
+function createTiles() {
+  const tiles = new Map();
+  for (let y = 0; y < grid.rows; y++) {
+    for (let x = 0; x < grid.cols; x++) tiles.set(key(x, y), y === roadRow ? 'road' : 'free');
+  }
+  for (const id of [...footprint(goal[0] - 2, roadRow - 1, 3, 3), key(0, roadRow - 1)]) {
+    if (tiles.get(id) === 'free') tiles.set(id, 'protected');
+  }
+  for (const [type, x, y, w, h] of furniture) {
+    const cells = footprint(x, y, w, h);
+    if (cells.some(id => tiles.get(id) !== 'free')) {
+      throw new Error(`Invalid level one furniture placement at ${x},${y}`);
+    }
+    const maxHp = obstacleHealth[type];
+    const obstacle = { id: `level-one-${x}-${y}`, kind: 'obstacle', type, x, y, w, h, cells, maxHp, hp: maxHp };
+    for (const id of cells) tiles.set(id, obstacle);
   }
   return tiles;
 }
+
+export const levelOne = {
+  grid, paths, roadRow, lengths: [[goal[0]]], routeTotals: [goal[0]], entrances: paths.map(path => path[0]), goal,
+  createTiles, gold: 120, reward: 'projector',
+  waves: [
+    { title: '第一批同事', count: 5, interval: 4, hp: 75, speed: .70, reward: 16 },
+    { title: '有人来甩锅', count: 7, interval: 5.5, hp: 85, speed: .73, reward: 17,
+      roster: { 2: 'blame-shifter' }, batchStarts: { 0: 2, 2: 2, 4: 3 } },
+    { title: '最后一批同事', count: 9, interval: 4.5, hp: 90, speed: .75, reward: 18,
+      roster: { 2: 'blame-shifter', 6: 'blame-shifter' }, batchStarts: { 0: 2, 2: 2, 4: 2, 6: 3 } },
+  ],
+};

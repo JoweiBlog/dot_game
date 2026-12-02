@@ -4,10 +4,9 @@ import {
   cols,
   rows,
   goal,
-  key,
-  footprint,
   createLevelTiles,
-} from '../config/level-one.js';
+} from '../config/office-demo.js';
+import { footprint } from '../config/level-shared.js';
 import { createDialogue, updateDialogue } from './enemy-dialogue.js';
 
 const staplerArt = 'weapons/stapler';
@@ -145,7 +144,7 @@ export const enemyTypes = {
   },
 };
 // Temporary gameplay values; not balance targets.
-export const blameRules = Object.freeze({ radius: 3, speed: 1.5, maxLifetime: 5 });
+export const blameRules = Object.freeze({ radius: 3, speed: 1.5, maxLifetime: 5, cooldown: 2 });
 export function enemyStats(type, wave) {
   const special = enemyTypes[type];
   return special ? { ...wave, ...special, hp: Math.ceil(wave.hp * special.hpMultiplier),
@@ -193,7 +192,7 @@ export const rules = {
 };
 
 /** @typedef {{title: string, count: number, interval: number, hp: number, speed: number, reward: number, roster?: Record<number, string>, batchStarts?: Record<number, number>}} Wave */
-/** @typedef {{paths: number[][][], lengths: number[][], routeTotals: number[], entrances: number[][], goal: number[], waves: Wave[], gold: number, createTiles: typeof createLevelTiles}} OfficeLevel */
+/** @typedef {{grid?: {cols: number, rows: number, cell: number}, paths: number[][][], lengths: number[][], routeTotals: number[], entrances: number[][], goal: number[], waves: Wave[], gold: number, createTiles: typeof createLevelTiles}} OfficeLevel */
 /** @param {OfficeLevel} level */
 export function newBattle(level = demoOffice) {
   const tiles = level.createTiles();
@@ -516,10 +515,10 @@ function findTarget(b, x, y, range) {
   return target;
 }
 
-function distanceToMapEdge(x, y, dx, dy) {
+function distanceToMapEdge(x, y, dx, dy, grid = { cols, rows }) {
   // Integer coordinates are cell centers.
-  const untilXEdge = dx === 0 ? Infinity : ((dx > 0 ? cols - 0.5 : -0.5) - x) / dx;
-  const untilYEdge = dy === 0 ? Infinity : ((dy > 0 ? rows - 0.5 : -0.5) - y) / dy;
+  const untilXEdge = dx === 0 ? Infinity : ((dx > 0 ? grid.cols - 0.5 : -0.5) - x) / dx;
+  const untilYEdge = dy === 0 ? Infinity : ((dy > 0 ? grid.rows - 0.5 : -0.5) - y) / dy;
   return Math.min(untilXEdge, untilYEdge);
 }
 
@@ -577,7 +576,7 @@ function advanceProjectiles(b, dt, reactions) {
     const travel = shot.speed * dt;
     if (travel <= 0) return true;
     const dx = shot.dx * travel, dy = shot.dy * travel;
-    const edge = distanceToMapEdge(shot.x, shot.y, shot.dx, shot.dy);
+    const edge = distanceToMapEdge(shot.x, shot.y, shot.dx, shot.dy, b.level.grid);
     let impactAt = Math.min(1, edge / travel);
     let target = null;
     if (!shot.message) {
@@ -633,7 +632,9 @@ function updateBlame(b, enemy) {
 export function hitEnemy(b, target, attack, x, y, reactions) {
   if (b.phase !== 'running' || !isAlive(target) || !(attack.damage > 0)) return;
   const { weapon, damage, hitFeedback } = attack;
-  const recipient = target.type === 'blame-shifter' && !target.blamePan ? blameRecipient(b, target) : null;
+  const canThrow = target.type === 'blame-shifter' && !target.blamePan
+    && b.clock + 1e-8 >= (target.blameReadyAt ?? 0);
+  const recipient = canThrow ? blameRecipient(b, target) : null;
   if (recipient) {
     target.blame = { startedAt: b.clock,
       recipientOrder: recipient.spawnOrder ?? b.enemies.indexOf(recipient) };
@@ -652,6 +653,7 @@ export function hitEnemy(b, target, attack, x, y, reactions) {
       fromX: target.x, fromY: target.y, bornAt: b.clock, expiresAt: b.clock + blameRules.maxLifetime,
       attack: { weapon, damage, hitFeedback: { ...hitFeedback } }, reacts: !!reactions };
     target.blamePan = pan;
+    target.blameReadyAt = b.clock + blameRules.cooldown;
     b.blamePans.push(pan);
     return;
   }
@@ -754,13 +756,13 @@ function playHitReactions(b, reactions) {
   }
 }
 
-export function beamArea(tower) {
+export function beamArea(tower, grid) {
   const { weapon, level, aimX: dx, aimY: dy } = tower;
   const { width } = weapon.beam;
   const { muzzle } = weapon.levels[level];
   const x = tower.x + (weapon.w - 1) / 2 + dx * muzzle;
   const y = tower.y + (weapon.h - 1) / 2 + dy * muzzle;
-  return { x, y, dx, dy, width, length: distanceToMapEdge(x, y, dx, dy) };
+  return { x, y, dx, dy, width, length: distanceToMapEdge(x, y, dx, dy, grid) };
 }
 
 function aimAt(tower, target, x, y) {
@@ -813,7 +815,7 @@ function tickBeam(b, tower, tier, dt, reactions) {
   if (tower.fire > 1e-8) return;
   tower.fire = 0;
   tower.flash = tower.weapon.beam.flash;
-  const beam = beamArea(tower);
+  const beam = beamArea(tower, b.level.grid);
   b.effects.push({ type: 'beam', ...beam, level: tower.level, glow: tier.glow, left: tower.flash, total: tower.flash });
   const attack = { weapon: tower.weapon, damage: tier.damage, hitFeedback: tower.weapon.hitFeedback };
   for (const enemy of b.enemies) {

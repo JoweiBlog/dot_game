@@ -36,6 +36,8 @@
 
 ## 共用规则与专题
 
+- [跨关卡对象规格与数值规范](../standards/level-object-consistency.md)
+
 - [索敌、障碍物、升级与拆除](targeting-and-obstacles.md)
 - [共用武器美术规范](weapon-art.md)
 - [共用受击规则](combat-hit-reactions.md)

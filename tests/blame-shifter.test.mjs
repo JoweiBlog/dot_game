@@ -44,6 +44,10 @@ test('first hit launches now, contact later deals damage and removes the pot wit
   tick(b, .14); assert.deepEqual([a.hp, c.hp], [173, 103]);
   assert.equal(b.blamePans.length, 0); assert.equal(a.blamePan, null); assert.equal(a.blame, null);
   assert.ok(b.effects.some(e => e.type === 'blame-contact'));
+  assert.equal(a.blameReadyAt, 2);
+  tick(b, 1.659);
+  hit(b, a, 1); assert.equal(a.hp, 172); assert.equal(b.blamePans.length, 0);
+  tick(b, .001);
   hit(b, a, 27); assert.equal(b.blamePans.length, 1); assert.equal(c.hp, 103);
   tick(b, .34); assert.equal(c.hp, 76); assert.equal(b.blamePans.length, 0);
 });
@@ -55,7 +59,7 @@ test('same-frame and cross-frame hits during flight hurt the sender, never enque
   assert.equal(b.blamePans.length, 1); assert.equal(b.blamePans[0].attack.damage, 12);
   assert.ok(a.blamePan); assert.equal(a.blame.startedAt, 0); assert.ok(reactions.has(a));
   tick(b, .32); assert.equal(c.hp, 103); assert.equal(a.hp, 142); assert.equal(a.blamePan, null);
-  hit(b, a, 1); assert.equal(samples, 2); assert.equal(b.blamePans.length, 1);
+  hit(b, a, 1); assert.equal(samples, 1); assert.equal(a.hp, 141); assert.equal(b.blamePans.length, 0);
 });
 
 for (const damage of [0, -1]) test(`nonpositive damage ${damage} does not sample, launch, or damage`, () => {
@@ -80,10 +84,10 @@ test('uniform sample intervals select all distances, not only the nearest teamma
   }
 });
 
-test('after contact a new hit samples again and can choose a different farther teammate', () => {
+test('after cooldown a new hit samples again and can choose a different farther teammate', () => {
   const { b, a, c } = setup(); const d = enemy(4.7, 'office-worker', 2); d.hp = 115; b.enemies.push(d);
   const sequence = [0, .99]; b.blameRandom = () => sequence.shift();
-  hit(b, a, 12); tick(b, .34); hit(b, a, 27);
+  hit(b, a, 12); tick(b, .34); tick(b, 1.66); hit(b, a, 27);
   assert.equal(b.blamePans[0].target, d); assert.deepEqual([a.hp, c.hp, d.hp], [173, 103, 115]);
   tick(b, 1.61); assert.deepEqual([a.hp, c.hp, d.hp], [173, 103, 88]);
 });
@@ -111,13 +115,17 @@ for (const invalid of ['dead', 'escaped', 'removed']) test(`in-flight ${invalid}
   const d = enemy(3, 'office-worker', 2); b.enemies.push(d); tick(b, .01);
   assert.equal(b.blamePans.length, 0); assert.equal(a.blamePan, null); assert.equal(a.hp, 173);
   assert.equal(c.hp, invalid === 'dead' ? 0 : hp); assert.equal(d.hp, 173);
+  hit(b, a, 1); assert.equal(a.hp, 172); assert.equal(b.blamePans.length, 0);
+  tick(b, 1.99);
   hit(b, a, 1); assert.equal(b.blamePans[0].target, d);
 });
 
 test('homing catches a moving target after it leaves the launch circle', () => {
   const { b, a, c } = setup(); c.x = c.distance = 5; c.stats.speed = .75; hit(b, a, 27);
   frames(b, .3); assert.ok(c.x > 5); assert.equal(c.hp, 115); assert.equal(b.blamePans.length, 1);
-  frames(b, 3.35); assert.equal(c.hp, 88); assert.equal(b.blamePans.length, 0); assert.equal(a.hp, 173);
+  frames(b, 1.71); assert.equal(b.blamePans.length, 1);
+  hit(b, a, 1); assert.equal(b.blamePans.length, 1); assert.equal(a.hp, 172);
+  frames(b, 1.64); assert.equal(c.hp, 88); assert.equal(b.blamePans.length, 0);
 });
 
 test('large steps sweep contact and never apply a second hit', () => {
