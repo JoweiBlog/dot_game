@@ -4,12 +4,13 @@ import {
   SpriteFrame, sys, TTFFont, Tween, tween, UITransform, Vec3, view,
 } from 'cc';
 import {
-  beamArea, blameRules, canPlace, canRemove, clear, clockOut, coffeeSlow, demoOffice, newBattle, place, removalRefund, rules,
+  beamArea, blameRules, canPlace, canRemove, clear, clockOut, coffeeSlow, createEnemy, demoOffice, newBattle, place, removalRefund, rules,
   selectPriorityTarget, startWave, targetCenter, tick, upgrade, weapons,
 } from '../battle/battle.js';
 import { cols, rows } from '../config/office-demo.js';
 import { key } from '../config/level-shared.js';
 import { levelOne } from '../config/level-one.js';
+import { levelTwo } from '../config/level-two.js';
 import { DEV } from 'cc/env';
 import { buildWheelSlots, wheelItemRadius } from '../ui/build-wheel-layout.js';
 import { weaponActionButton, weaponActionLayout } from '../ui/weapon-action-layout.js';
@@ -29,7 +30,7 @@ const menuPanel = { x: 358, y: 183, w: 404, h: 264 };
 const stageCount = 10;
 const progressKey = 'dot-game.cleared-stages.v2';
 const seenKey = 'dot-game.seen-enemies.v1';
-const stages = [levelOne];
+const stages = [levelOne, levelTwo];
 const playableDemo = { ...demoOffice, waves: demoOffice.waves.map((wave, i) => ({
   ...wave, count: [10, 14, 18][i], interval: wave.interval + 1,
 })) };
@@ -78,6 +79,9 @@ const loadoutCardWidth = 136;
 const loadoutCardHeight = 146;
 const loadoutPitch = 156;
 type Weapon = (typeof inventory)[number];
+type Battle = ReturnType<typeof newBattle>;
+type EffectProjection = { x: (col: number) => number; y: (row: number) => number; cell: number; time: number };
+const codexProjection = { x: (col: number) => 256 + (col - 9) * 56, y: (row: number) => 311 + (row - 4) * 56, cell: 56 };
 const officeProps = ['desk-single', 'desk-double', 'plant-single', 'planter-short',
   'planter-long', 'meeting-long', 'meeting-round', 'cabinet-short', 'cabinet-long'];
 const actor = 'enemies/office-worker/';
@@ -99,14 +103,16 @@ const healthTrack = new Color(55, 34, 30);
 const healthBase = new Color(157, 43, 35);
 const healthFill = new Color(236, 84, 69);
 const healthGloss = new Color(255, 195, 159, 225);
-const obstacleHealth = [new Color(25, 50, 74), new Color(35, 104, 166),
-  new Color(70, 159, 235), new Color(168, 228, 255, 225)];
+const obstacleHealthShadow = new Color(22, 20, 17, 55);
+const obstacleHealth = [new Color(25, 50, 74, 120), new Color(35, 104, 166, 135),
+  new Color(70, 159, 235, 150), new Color(168, 228, 255, 120)];
+const stapleColors = [new Color(255, 197, 93), new Color(255, 111, 50), new Color(176, 135, 255)];
 const enemyHealth = [healthTrack, healthBase, healthFill, healthGloss];
 const { width: actionWidth, height: actionHeight } = weaponActionButton;
 const assets = new Set([
   'carpet/weave-light-vertical', 'carpet/weave-dark-horizontal',
   towerBase,
-  'road/office-route-woven', 'lighting/window-sunlight',
+  'road/office-route-woven', 'road/level-one-woven', 'road/level-two-woven', 'lighting/window-sunlight',
   ...['n', 'e', 's', 'w'].map(name => 'road/arrow-' + name),
   ...officeProps.map(name => 'furniture/' + name),
   'props/entrance', 'props/goal',
@@ -179,8 +185,8 @@ export class OfficeBattle extends Component {
   private seen = new Set<EnemyKind>();
   private enemyIntro: EnemyKind | null = null;
   private introArt!: Sprite;
-  private codexPreview: { enemy: Sprite; weapon?: Sprite; ink: Graphics; kind: EnemyKind;
-    battle?: ReturnType<typeof newBattle>; elapsed: number; hit: number; hp: number } | null = null;
+  private codexPreview: { enemies: Sprite[]; weapon?: Sprite; effects: Sprite[]; content: Node;
+    ground: Graphics; ink: Graphics; kind: EnemyKind; battle?: Battle; elapsed: number; strides: number[] } | null = null;
   private glass!: Node;
   private menuControls: Control[] = [];
   private pressedMenuControl: Control | undefined;
@@ -231,14 +237,16 @@ export class OfficeBattle extends Component {
   private officeSurround!: Node;
   private openingArt!: Sprite;
 
-  private get fullBleedBattle() { return this.ready && this.battle.level === levelOne; }
+  private get formalBattle() { return stages.some(level => level === this.battle.level); }
+
+  private get fullBleedBattle() { return this.ready && this.formalBattle; }
 
   private get grid() { return this.battle.level.grid; }
   private get cell() { return this.grid?.cell ?? standardCell; }
   private get boardWidth() { return this.grid ? this.grid.cols * this.cell : standardBoardWidth; }
   private get boardHeight() { return this.grid ? this.grid.rows * this.cell : standardBoardHeight; }
 
-  private get boardTop() { return this.battle.level === levelOne ? levelOneBoardTop : standardBoardTop; }
+  private get boardTop() { return this.formalBattle ? levelOneBoardTop : standardBoardTop; }
   private get boardBottom() { return this.boardTop + this.boardHeight; }
 
   private get hudHeight() { return battleHudHeight; }
@@ -261,8 +269,8 @@ export class OfficeBattle extends Component {
       top = visible.height;
     }
 
-    const frameHeight = this.fullBleedBattle ? levelOneBoardTop + standardBoardHeight + 8 : height;
-    const frameWidth = this.fullBleedBattle ? standardBoardWidth : width;
+    const frameHeight = this.fullBleedBattle ? this.boardBottom : height;
+    const frameWidth = this.fullBleedBattle ? this.boardWidth : width;
     let scale = 0;
     if (sys.platform === sys.Platform.WECHAT_GAME && typeof wx !== 'undefined') {
       const window = wx.getWindowInfo?.();
@@ -296,8 +304,9 @@ export class OfficeBattle extends Component {
       this.safeContentWidth = sys.platform === sys.Platform.WECHAT_GAME ? (right - left) / scale : width;
       this.safeHudLeft = width / 2 + (left - visible.width / 2) / scale;
       this.content.setScale(scale, scale, 1);
+      const frameTop = this.fullBleedBattle ? bottom + frameHeight * scale : top;
       this.content.setPosition(this.fullBleedBattle ? 0 : (left + right - visible.width) / 2,
-        (bottom + top - visible.height + (frameHeight - height) * scale) / 2);
+        (bottom + frameTop - visible.height + (frameHeight - height) * scale) / 2);
     }
     this.backdrop.clear();
     this.box(this.backdrop, (width - visible.width) / 2, (height - visible.height) / 2,
@@ -586,10 +595,14 @@ export class OfficeBattle extends Component {
     const content = this.child(viewport, '图鉴演示内容');
     // Keep preview drawing in the same design coordinates as the rest of the menu.
     content.setPosition(-viewport.position.x, -viewport.position.y);
+    const ground = this.child(content, '演示地面特效').addComponent(Graphics);
+    const enemiesShown = weaponBook && this.codexShowsPair(weapon, level) ? 2 : 1;
     const preview = this.codexPreview = {
-      kind: weaponBook ? 'office-worker' : kind, enemy: this.sprite(content, '演示敌人'),
+      kind: weaponBook ? 'office-worker' : kind,
+      enemies: Array.from({ length: enemiesShown }, () => this.sprite(content, '演示敌人')),
       weapon: weaponBook ? this.sprite(content, '演示武器') : undefined,
-      ink: this.child(content, '演示反馈').addComponent(Graphics), elapsed: 0, hit: 0, hp: 999,
+      ground, ink: this.child(content, '演示反馈').addComponent(Graphics),
+      content, effects: [], elapsed: 0, strides: Array(enemiesShown).fill(0),
       battle: weaponBook ? this.createWeaponPreview(weapon, level) : undefined,
     };
     this.renderCodexPreview(preview, 0);
@@ -614,88 +627,82 @@ export class OfficeBattle extends Component {
     }
   }
 
+  private codexShowsPair(weapon: Weapon, level: number) {
+    return weapon !== weapons.stapler && (weapon !== weapons.messageStorm || level === 2);
+  }
+
   private createWeaponPreview(weapon: Weapon, level: number) {
-    const demo = newBattle({ ...levelOne, grid: undefined, paths: [[[11, 4], [20, 4]]],
-      lengths: [[9]], routeTotals: [9], createTiles: () => new Map([[key(9, 4), 'free']]), waves: [{ title: '', count: 1, interval: 1, hp: 999, speed: .20, reward: 0 }] });
+    const starts = this.codexShowsPair(weapon, level) ? [10.4, 11.15] : [10.9];
+    const paths = starts.map(x => [[x, 4], [15, 4]]);
+    const lengths = starts.map(x => [15 - x]);
+    const demo = newBattle({ ...levelOne, grid: { cols: 14, rows: 9, cell: codexProjection.cell },
+      paths, lengths, routeTotals: lengths.map(([length]) => length), createTiles: () => new Map([[key(9, 4), 'free']]),
+      waves: [{ title: '', count: starts.length, interval: 1, hp: 999, speed: 0, reward: 0 }] });
     place(demo, 9, 4, weapon);
     demo.towers[0].level = level;
     startWave(demo);
-    demo.nextSpawnAt = demo.nextBatchAt = 0;
+    // The codex starts with the whole demonstration group already in position.
+    demo.enemies = starts.map((_, route) => createEnemy(demo.level, demo.level.waves[0], route, 'office-worker', route, demo.clock));
+    demo.spawned = demo.waveSpawned = demo.enemies.length;
     return demo;
   }
 
   private renderCodexPreview(preview: NonNullable<OfficeBattle['codexPreview']>, dt: number) {
     preview.elapsed += dt;
     if (!preview.battle || !preview.weapon) {
-      this.drawWalkPreview(preview.enemy, preview.kind, 265, 418, 310, preview.elapsed);
+      this.drawWalkPreview(preview.enemies[0], preview.kind, 265, 418, 310, preview.elapsed);
       return;
     }
-    const { battle, ink: g } = preview;
+    const tower = preview.battle.towers[0];
     if (preview.elapsed >= 7) {
-      preview.elapsed = preview.hit = 0;
-      preview.hp = 999;
-      preview.battle = this.createWeaponPreview(battle.towers[0].weapon, battle.towers[0].level);
-      return;
+      preview.elapsed = 0;
+      preview.strides.fill(0);
+      preview.battle = this.createWeaponPreview(tower.weapon, tower.level);
     }
+    const { battle, ink: overlay, ground } = preview;
     if (dt > 0) tick(battle, dt);
-    const tower = battle.towers[0];
-    const tier = tower.weapon.levels[tower.level];
-    const enemy = battle.enemies[0];
-    const px = (x: number) => 252 + (x - 9) * 64;
-    const py = (y: number) => 311 + (y - 4) * 38;
-    const firing = tower.fire > 0;
-    const pose = 'beam' in tower.weapon ? (firing ? 'fire' : 'idle-open')
-      : tower.weapon === weapons.stapler && firing ? 'fire-release' : 'idle-open';
-    this.drawSprite(preview.weapon, { art: towerArt(tier.art, pose), x: 252, y: 311, w: 82, h: 82 });
-    g.clear();
-    if (!enemy) return;
-    if (enemy.hp < preview.hp) preview.hit = .22;
-    preview.hp = enemy.hp;
-    preview.hit = Math.max(0, preview.hit - dt);
-    const ex = px(enemy.x), ey = py(enemy.y);
-    const hitPose = enemy.hitFeedback?.reactionFrames?.[0] ?? 'hit-light';
-    const walk = enemyPoses[Math.floor(preview.elapsed * 9) % 4];
-    this.drawSprite(preview.enemy, { art: actor + (preview.hit ? hitPose : walk),
-      x: ex, y: ey, w: 94, h: 98, facing: -1, angle: preview.hit ? -7 : 0 });
-    for (const shot of battle.projectiles) {
-      const x = px(shot.x), y = py(shot.y);
-      if (x < 216 || x > 466 || y < 198 || y > 415) continue;
-      g.circle(x - width / 2, height / 2 - y, shot.message ? 5 : 2.5);
-      g.fillColor = shot.message ? new Color(133, 240, 203) : gold;
-      g.fill();
-    }
-    for (const shell of battle.stampShells) {
-      const t = 1 - shell.left / shell.total;
-      const x = px(shell.fromX + (shell.x - shell.fromX) * t);
-      const y = py(shell.fromY + (shell.y - shell.fromY) * t) - Math.sin(t * Math.PI) * 38;
-      if (Number.isFinite(x + y)) this.box(g, x - 5, y - 5, 10, 10, new Color(233, 126, 94));
-    }
-    for (const stain of battle.coffeeStains) {
-      g.ellipse(px(stain.x) - width / 2 + 71, height / 2 - py(stain.y) - 10, 64 + tower.level * 8, 11);
-      g.fillColor = new Color(136, 79, 50, 140);
-      g.fill();
-    }
-    for (const effect of battle.effects) {
-      if (effect.type === 'impact' || effect.type === 'down') continue;
-      if (effect.type === 'beam' || effect.type === 'paperclip-arc' || effect.type === 'paper') {
-        g.moveTo(270 - width / 2, height / 2 - 311);
-        g.lineTo(ex - width / 2, height / 2 - ey);
-        g.strokeColor = effect.type === 'beam' ? new Color(151, 215, 255, 200) : new Color(255, 223, 163, 180);
-        g.lineWidth = effect.type === 'beam' ? 5 + tower.level * 2 : 3;
-        g.stroke();
-      } else {
-        g.circle(ex - width / 2, height / 2 - ey, 13 + tower.level * 3);
-        g.strokeColor = new Color(232, 155, 91, 166);
-        g.lineWidth = 3;
-        g.stroke();
+    const projection = { ...codexProjection, time: battle.clock };
+    ground.clear();
+    overlay.clear();
+    const liveTower = battle.towers[0];
+    this.drawSprite(preview.weapon, this.towerBody(liveTower, battle, ground, overlay, projection, true));
+    for (const [i, sprite] of preview.enemies.entries()) {
+      const enemy = battle.enemies[i];
+      sprite.node.active = !!enemy;
+      if (!enemy) continue;
+      const x = projection.x(enemy.x), y = projection.y(enemy.y) + 23;
+      const slow = coffeeSlow(battle.coffeeStains, enemy, battle.clock);
+      const paperLevel = enemy.paperSlowUntil.reduce((tier, until, index) => until > battle.clock ? index : tier, -1);
+      const remainingStun = (enemy.stunUntil ?? 0) - battle.clock;
+      if (remainingStun <= 0 && enemy.hit <= 0) {
+        const paperSlow = weapons.shredder.levels[paperLevel]?.slow ?? 0;
+        preview.strides[i] += dt * 9 * (1 - Math.max(slow, paperSlow));
       }
+      if (slow > 0 && remainingStun <= 0) this.drawCoffeeSteps(overlay, x, y, preview.strides[i] / 11, -1, slow);
+      const walk = enemyPoses[Math.floor(preview.strides[i]) % 4];
+      const pose = this.enemyReactionPose(enemy, walk);
+      const art = actor + (remainingStun > 0 ? 'hit-light' : pose) + '-trimmed';
+      if (remainingStun > 0) this.drawMessageStun(overlay, x, y - 65, remainingStun, battle.clock);
+      this.drawSprite(sprite, { art, x, y, w: 36, h: 69, anchor: 352 / 384, facing: -1,
+        angle: remainingStun > 0 ? Math.sin(battle.clock * 7) * 1.5 : 0 });
+      this.healthBar(overlay, x, y - 68, enemy.hp, enemy.stats.hp, enemyHealth);
     }
-    if (preview.hit) {
-      g.circle(ex - width / 2, height / 2 - ey, 8 + (1 - preview.hit / .22) * 13);
-      g.strokeColor = new Color(255, 225, 155, 220 * preview.hit / .22);
-      g.lineWidth = 2;
-      g.stroke();
+    const transients: Entity[] = [];
+    this.drawWeaponEffects(ground, overlay, battle, projection, transients);
+    for (const [i, entity] of transients.entries()) {
+      const sprite = preview.effects[i] ??= this.sprite(preview.content, '演示特效贴图');
+      sprite.node.active = true;
+      this.drawSprite(sprite, entity);
     }
+    for (let i = transients.length; i < preview.effects.length; i++) preview.effects[i].node.active = false;
+  }
+
+  private enemyReactionPose(enemy: Battle['enemies'][number], fallback: string) {
+    if (enemy.hit <= 0 || !enemy.hitFeedback) return fallback;
+    const { reactionFrames, reactionDuration } = enemy.hitFeedback;
+    const progress = 1 - enemy.hit / reactionDuration;
+    const frame = Math.min(reactionFrames.length - 1, Math.floor(progress * reactionFrames.length));
+    return reactionFrames[frame] ?? fallback;
   }
 
   private drawWalkPreview(sprite: Sprite, kind: EnemyKind, leftEdge: number, rightEdge: number, y: number, elapsed: number) {
@@ -708,6 +715,11 @@ export class OfficeBattle extends Component {
   private weaponUnlocked(weapon: Weapon) {
     return weapon === weapons.stapler || stages.slice(0, this.clearedStages)
       .some(level => level.reward && weapons[level.reward as keyof typeof weapons] === weapon);
+  }
+
+  private stageAllowsWeapon(stage: number, weapon: Weapon) {
+    return stage === -1 || (stage === 2
+      ? weapon === weapons.stapler || weapon === weapons.projector : this.weaponUnlocked(weapon));
   }
 
   private buildStageSelect() {
@@ -789,7 +801,7 @@ export class OfficeBattle extends Component {
     belt.addComponent(Mask);
     const cards = new Map<Weapon, Node>();
     for (const [i, weapon] of inventory.entries()) {
-      const available = stage === -1 || this.weaponUnlocked(weapon);
+      const available = this.stageAllowsWeapon(stage, weapon);
       const card = this.child(belt, '武器卡片');
       const cardInk = card.addComponent(Graphics);
       this.box(cardInk, (width - loadoutCardWidth) / 2, (height - loadoutCardHeight) / 2,
@@ -864,14 +876,14 @@ export class OfficeBattle extends Component {
       const cardH = loadoutCardHeight * card.scale.y;
       if (!this.contains(point, width / 2 + pos.x - cardW / 2, height / 2 - pos.y - cardH / 2, cardW, cardH)) continue;
       if (chosen) this.loadout = this.loadout.filter(item => item !== weapon);
-      else if (this.loadout.length < loadoutLimit && (ui.stage === -1 || this.weaponUnlocked(weapon))) this.loadout.push(weapon);
+      else if (this.loadout.length < loadoutLimit && this.stageAllowsWeapon(ui.stage, weapon)) this.loadout.push(weapon);
       else return;
       this.layoutLoadout(true);
       return;
     }
   }
 
-  private drawStageRoute(g: Graphics, bounds: Bounds, playable: boolean, level: typeof levelOne) {
+  private drawStageRoute(g: Graphics, bounds: Bounds, playable: boolean, level: (typeof stages)[number]) {
     const { x, y, w, h } = bounds;
     this.box(g, x, y, w, h, new Color(18, 37, 40));
     const { cols, rows } = level.grid;
@@ -1054,7 +1066,7 @@ export class OfficeBattle extends Component {
       child.removeFromParent();
       child.destroy();
     }
-    for (let row = 0; this.battle.level !== levelOne && row * carpetTile < this.boardHeight; row++) {
+    for (let row = 0; !this.formalBattle && row * carpetTile < this.boardHeight; row++) {
       const y = row * carpetTile;
       const h = Math.min(carpetTile, this.boardHeight - y);
       for (let col = 0; col * carpetTile < this.boardWidth; col++) {
@@ -1068,7 +1080,7 @@ export class OfficeBattle extends Component {
       this.boardWidth, this.boardHeight, true);
     const xs = [0, this.boardLeft, this.boardLeft + this.boardWidth, width];
     const ys = [battleHudHeight, this.boardTop, this.boardBottom];
-    for (let r = 0; this.battle.level !== levelOne && r < 2; r++) {
+    for (let r = 0; !this.formalBattle && r < 2; r++) {
       for (let c = 0; c < 3; c++) {
         if (r === 1 && c === 1) continue;
         this.stamp(frame, 'glass-' + r + '-' + c, (xs[c] + xs[c + 1]) / 2, (ys[r] + ys[r + 1]) / 2,
@@ -1082,16 +1094,10 @@ export class OfficeBattle extends Component {
   }
 
   private buildRoad() {
-    if (this.battle.level.paths === demoOffice.paths) {
-      this.stamp(this.scenery, 'road/office-route-woven', this.boardLeft + this.boardWidth / 2, this.boardTop + this.boardHeight / 2,
-        this.boardWidth, this.boardHeight, true);
-    } else {
-      const route = this.child(this.scenery, '中央走道').addComponent(Graphics);
-      const roadTop = this.boardTop + levelOne.roadRow * this.cell;
-      this.box(route, this.boardLeft, roadTop, this.boardWidth, this.cell, new Color(75, 68, 58));
-      this.box(route, this.boardLeft, roadTop + 3, this.boardWidth, 1, new Color(206, 190, 157));
-      this.box(route, this.boardLeft, roadTop + this.cell - 4, this.boardWidth, 1, new Color(206, 190, 157));
-    }
+    const art = this.battle.level === levelOne ? 'road/level-one-woven'
+      : this.battle.level === levelTwo ? 'road/level-two-woven' : 'road/office-route-woven';
+    this.stamp(this.scenery, art, this.boardLeft + this.boardWidth / 2, this.boardTop + this.boardHeight / 2,
+      this.boardWidth, this.boardHeight, true);
     const arrowPositions = new Set<string>();
     for (const path of this.battle.level.paths) {
       for (let i = 1; i < path.length; i++) {
@@ -1137,25 +1143,25 @@ export class OfficeBattle extends Component {
     }
   }
 
-  private healthBar(g: Graphics, x: number, y: number, hp: number, maxHp: number, palette: Color[]) {
-    const barWidth = 32;
-    const barHeight = 7;
+  private healthBar(g: Graphics, x: number, y: number, hp: number, maxHp: number, palette: Color[], scale = 1, shadow = healthShadow) {
+    const barWidth = 32 * scale;
+    const barHeight = 7 * scale;
     const left = x - width / 2 - barWidth / 2;
     const bottom = height / 2 - y - barHeight;
-    const fillWidth = (barWidth - 3) * Math.min(1, Math.max(0, hp / maxHp));
+    const fillWidth = (barWidth - 3 * scale) * Math.min(1, Math.max(0, hp / maxHp));
     const capsule = (px: number, py: number, w: number, h: number, color: Color) => {
       g.roundRect(px, py, w, h, Math.min(w, h) / 2);
       g.fillColor = color;
       g.fill();
     };
 
-    capsule(left + .8, bottom - 1, barWidth, barHeight, healthShadow);
+    capsule(left + .8 * scale, bottom - scale, barWidth, barHeight, shadow);
     capsule(left, bottom, barWidth, barHeight, palette[0]);
     if (fillWidth <= 0) return;
-    capsule(left + 1.5, bottom + 1.25, fillWidth, 4.5, palette[1]);
-    capsule(left + 1.5, bottom + 2, fillWidth, 3.75, palette[2]);
-    if (fillWidth > 3)
-      capsule(left + 2.5, bottom + 4.1, fillWidth - 2, 1, palette[3]);
+    capsule(left + 1.5 * scale, bottom + 1.25 * scale, fillWidth, 4.5 * scale, palette[1]);
+    capsule(left + 1.5 * scale, bottom + 2 * scale, fillWidth, 3.75 * scale, palette[2]);
+    if (fillWidth > 3 * scale)
+      capsule(left + 2.5 * scale, bottom + 4.1 * scale, fillWidth - 2 * scale, scale, palette[3]);
   }
 
   private hudPlate(g: Graphics, x: number, y: number, w: number, h: number, cut: number, fill: Color, edge: Color) {
@@ -1328,10 +1334,242 @@ export class OfficeBattle extends Component {
     }
   }
 
-  private drawMessageBurst(g: Graphics, screenX: number, screenY: number, radius: number, level: number, age: number) {
+  private towerBody(tower: Battle['towers'][number], battle: Battle, ground: Graphics, overlay: Graphics,
+    projection: EffectProjection, firstLevel: boolean): Entity {
+    const x = projection.x(tower.x + (tower.w - 1) / 2);
+    const y = projection.y(tower.y + (tower.h - 1) / 2);
+    const time = projection.time + tower.x * .09 + tower.y * .17;
+    const idle = time % 1.3;
+    const dip = idle >= .82 && idle < 1.04;
+    let pose = tower.fire > .15 ? 'fire-windup' : tower.fire > .1 ? 'fire-release'
+      : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
+    if (tower.weapon.paper || tower.weapon.stamp || tower.weapon.chain || tower.weapon.message) pose = 'idle-open';
+    if (tower.weapon.coffee) {
+      pose = 'idle-open';
+      const pressure = tower.fire > 0 ? 1 - tower.fire / tower.weapon.coffee.windup : 0;
+      this.drawCoffeeSteam(overlay, x, y, Math.atan2(tower.aimY, tower.aimX), time, pressure);
+    } else if (tower.weapon.beam) {
+      pose = tower.flash ? 'fire' : tower.fire ? 'charge'
+        : time % 1.8 >= 1.35 ? 'idle-glow' : 'idle-open';
+      if (tower.fire) {
+        const tier = tower.weapon.levels[tower.level];
+        this.drawBeam(ground, beamArea(tower, battle.level.grid), 1 - tower.fire / tower.weapon.beam.windup, true, tier.glow, tower.level, projection);
+      }
+    }
+    const sourceArt = towerArt(tower.weapon.levels[tower.level].art, pose);
+    const art = firstLevel && this.frames.has(sourceArt + '-trimmed') ? sourceArt + '-trimmed' : sourceArt;
+    const towerWidth = firstLevel ? tower.w * projection.cell : standardCell;
+    const towerSize = this.frames.get(art)!.originalSize;
+    const towerHeight = firstLevel ? towerWidth * towerSize.height / towerSize.width : standardCell;
+    let idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
+    const direction = tower.weapon.message ? 0 : Math.atan2(tower.aimY, tower.aimX);
+    const kick = tower.weapon.chain ? tower.flash / .14 * 4 : tower.weapon.stamp ? tower.flash / .18 * 7 : tower.weapon.paper ? tower.flash / .16 * 4 : 0;
+    if (tower.weapon.chain) idleSway = Math.sin(time * 4) * 1.2;
+    if (tower.weapon.stamp) idleSway = Math.sin(time * 3) * 1.3;
+    if (tower.weapon.paper) {
+      idleSway = tower.fire ? Math.sin(time * 75) * 3 : Math.sin(time * 4) * 1.5;
+      const pulse = tower.fire ? .8 : .35 + .25 * Math.sin(time * 4);
+      const cx = x - width / 2 + Math.cos(direction) * 11;
+      const cy = height / 2 - y - Math.sin(direction) * 11;
+      overlay.circle(cx, cy, 2.4);
+      overlay.fillColor = new Color(130, 255, 205, 255 * pulse);
+      overlay.fill();
+    }
+    if (tower.weapon.message) {
+      const pulse = .35 + .15 * Math.sin(time * 4);
+      this.drawMessageBubble(overlay, x + 14, y - 19 - Math.sin(time * 3), 5 + pulse * 2, pulse);
+      if (tower.flash > 0) {
+        const directions = tower.messageFlashDirections;
+        for (let i = 0; i < directions; i++) {
+          const a = i * Math.PI * 2 / directions - Math.PI / 2;
+          overlay.circle(x - width / 2 + Math.cos(a) * 20, height / 2 - y - Math.sin(a) * 20, 3 + tower.flash * 20);
+        }
+        overlay.fillColor = new Color(220, 255, 247, 255 * tower.flash / .12);
+        overlay.fill();
+      }
+    }
+    return { art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick -
+      (tower.weapon.message ? 2 + Math.sin(time * 3) : 0), w: towerWidth, h: towerHeight, depthY: y,
+      angle: -direction * 180 / Math.PI + idleSway, object: tower };
+  }
+
+  private drawWeaponEffects(ground: Graphics, overlay: Graphics, battle: Battle,
+    projection: EffectProjection, transients: Entity[]) {
+    for (const stain of battle.coffeeStains) {
+      const alpha = Math.min(1, (stain.expiresAt - battle.clock) / .25);
+      const age = battle.clock - stain.createdAt;
+      const x = projection.x(stain.x), y = projection.y(stain.y);
+      const angle = Math.atan2(stain.dy, stain.dx), radius = stain.radius * projection.cell;
+      if (age > 0) this.drawCoffeePuddle(ground, x, y, angle, radius, age, alpha, stain.shapePhase);
+      if (age < .28) this.drawCoffeeSpray(overlay, x, y, angle, radius, age / .28, stain.level);
+    }
+    for (const shot of battle.projectiles) {
+      if (shot.message) {
+        this.drawMessageBubble(overlay, projection.x(shot.x), projection.y(shot.y) - 12,
+          shot.size * (1 + .04 * Math.sin(projection.time * 18)), 1);
+        for (let i = 1; i <= 3; i++) {
+          overlay.circle(projection.x(shot.x) - width / 2 - shot.dx * i * 6,
+            height / 2 - projection.y(shot.y) + 12 + shot.dy * i * 6, 3 - i * .5);
+          overlay.fillColor = new Color(205, 255, 240, 120 - i * 25);
+          overlay.fill();
+        }
+        continue;
+      }
+      if (shot.stapleLevel !== undefined) {
+        this.drawStaple(overlay, projection.x(shot.x), projection.y(shot.y), shot.dx, shot.dy,
+          shot.stapleLevel, Math.hypot(shot.x - shot.fromX, shot.y - shot.fromY) * projection.cell);
+        continue;
+      }
+      transients.push({ art: shot.art, x: projection.x(shot.x), y: projection.y(shot.y),
+        w: shot.size, h: shot.size, angle: shot.angle });
+    }
+    for (const shell of battle.stampShells) {
+      const progress = 1 - shell.left / shell.total;
+      const x = projection.x(shell.fromX + (shell.x - shell.fromX) * progress) - width / 2;
+      const y = height / 2 - projection.y(shell.fromY + (shell.y - shell.fromY) * progress);
+      const lift = Math.sin(progress * Math.PI) * (24 + shell.level * 5);
+      overlay.circle(x, y + lift, 6 + shell.level);
+      overlay.fillColor = new Color(185, 33, 42);
+      overlay.fill();
+      overlay.roundRect(x - 4, y + lift - 4, 8, 8, 1);
+      overlay.fillColor = new Color(255, 213, 140);
+      overlay.fill();
+    }
+    for (const effect of battle.effects) {
+      const x = projection.x(effect.x), y = projection.y(effect.y);
+      const alpha = effect.left / effect.total;
+      if (effect.type === 'staple-muzzle' || (effect.type === 'impact' && effect.stapleLevel !== undefined)) {
+        this.drawStapleEffect(overlay, x, y, effect);
+      } else if (effect.type === 'impact') {
+        if (effect.art) transients.push({ art: effect.art, x, y, w: effect.size, h: effect.size, alpha });
+        else {
+          this.box(overlay, x - effect.size / 2, y - 1, effect.size, 2, new Color(165, 246, 255, 230 * alpha));
+          this.box(overlay, x - 1, y - effect.size / 3, 2, effect.size * 2 / 3, new Color(240, 255, 255, 225 * alpha));
+        }
+      } else if (effect.type === 'message-burst') {
+        this.drawMessageBurst(overlay, x, y - 12, effect.radius, effect.level, 1 - alpha, projection.cell);
+      } else if (effect.type === 'paperclip-arc') {
+        this.drawPaperclipArc(overlay, effect, projection);
+      } else if (effect.type === 'stamp-blast') {
+        this.drawStampBlast(ground, overlay, x, y, effect.radius * projection.cell, effect.level, 1 - alpha);
+      } else if (effect.type === 'paper') {
+        this.drawPaperBurst(overlay, x, y, Math.atan2(effect.dy, effect.dx),
+          effect.radius * projection.cell, effect.angle, effect.level, 1 - alpha, effect.seed);
+      } else if (effect.type === 'coffee-hit') {
+        const cx = x - width / 2, cy = height / 2 - y;
+        const age = 1 - alpha;
+        for (let i = 0; i < 4 + effect.level * 2; i++) {
+          const angle = i * Math.PI * 2 / (4 + effect.level * 2);
+          const reach = 5 + age * (12 + effect.level * 4);
+          overlay.circle(cx + Math.cos(angle) * reach, cy + Math.sin(angle) * reach * .4 + 7 * Math.sin(age * Math.PI), 2 * alpha);
+        }
+        overlay.fillColor = new Color(255, 172, 88, 235 * alpha);
+        overlay.fill();
+        if (effect.level === 2) {
+          overlay.ellipse(cx, cy, 8 + age * 23, 3 + age * 9);
+          overlay.lineWidth = 2;
+          overlay.strokeColor = new Color(255, 185, 98, 220 * alpha);
+          overlay.stroke();
+        }
+      } else if (effect.type === 'beam') {
+        this.drawBeam(overlay, effect, 1 - alpha, false, effect.glow, effect.level, projection);
+      }
+    }
+  }
+
+  private drawStaple(g: Graphics, x: number, y: number, dx: number, dy: number, level: number, traveled: number) {
+    const cx = x - width / 2, cy = height / 2 - y;
+    const tail = Math.min(traveled, [29, 42, 62][level]);
+    const spread = [4, 5, 5][level];
+    const accent = stapleColors[level];
+    const point = (along: number, across: number) =>
+      [cx + dx * along - dy * across, cy - dy * along - dx * across] as const;
+    if (tail > 0) {
+      for (const side of [-1, 1]) {
+        g.moveTo(...point(-tail, side * (spread + 3)));
+        g.lineTo(...point(0, side * spread));
+      }
+      g.lineWidth = 6 + level;
+      g.strokeColor = new Color(accent.r, accent.g, accent.b, 60);
+      g.stroke();
+      for (const side of [-1, 1]) {
+        g.moveTo(...point(-tail * .87, side * (spread + 3)));
+        g.lineTo(...point(0, side * spread));
+      }
+      g.lineWidth = 2;
+      g.strokeColor = accent;
+      g.stroke();
+    }
+    const staple = (weight: number, color: Color) => {
+      g.moveTo(...point(-7 - level, -spread));
+      g.lineTo(...point(4, -spread));
+      g.lineTo(...point(4, spread));
+      g.lineTo(...point(-7 - level, spread));
+      g.lineWidth = weight;
+      g.strokeColor = color;
+      g.stroke();
+    };
+    staple(5, new Color(53, 57, 88));
+    staple(2.6, new Color(249, 251, 255));
+  }
+
+  private drawStapleEffect(g: Graphics, x: number, y: number, effect: {
+    type: string; stapleLevel: number; dx?: number; dy?: number; left: number; total: number;
+  }) {
+    const level = effect.stapleLevel;
+    const flash = effect.type === 'staple-muzzle';
+    const opacity = effect.left / effect.total, age = 1 - opacity;
+    const cx = x - width / 2, cy = height / 2 - y;
+    const accent = stapleColors[level];
+    const radius = (flash ? 13 : 23) + level * 8;
+    const direction = Math.atan2(-(effect.dy ?? 0), effect.dx ?? 1);
+    if (!flash && level > 0) {
+      for (let ring = 0; ring < level; ring++) {
+        g.circle(cx, cy, (5 + age * radius) * (1 - .27 * ring));
+        g.lineWidth = (ring ? 1.4 : 2.7) * opacity;
+        g.strokeColor = new Color(accent.r, accent.g, accent.b, 175 * opacity);
+        g.stroke();
+      }
+    }
+    if (level === 2) {
+      for (const side of [-1, 1]) {
+        const angle = direction + side * (flash ? .55 : 1.85);
+        const reach = 11 + age * radius;
+        const ux = Math.cos(angle), uy = Math.sin(angle);
+        g.moveTo(cx, cy);
+        g.lineTo(cx + ux * reach * .4 - uy * 5, cy + uy * reach * .4 + ux * 5);
+        g.lineTo(cx + ux * reach * .65 + uy * 5, cy + uy * reach * .65 - ux * 5);
+        g.lineTo(cx + ux * reach, cy + uy * reach);
+      }
+      g.lineWidth = 1.8;
+      g.strokeColor = new Color(164, 249, 255, 240 * opacity);
+      g.stroke();
+    }
+    const rays = (flash ? 5 : 7) + level * 2;
+    for (let i = 0; i < rays; i++) {
+      const angle = flash ? direction + (i / (rays - 1) - .5) * 2.2 : .3 + i * Math.PI * 2 / rays;
+      const reach = radius * (i % 2 ? .72 : 1);
+      const distance = 2 + age * reach;
+      const tip = distance + (7 + level * 2) * opacity;
+      const ux = Math.cos(angle), uy = Math.sin(angle);
+      const shard = (i % 3 ? 1.3 : 3.2) * opacity;
+      g.moveTo(cx + ux * distance - uy * shard, cy + uy * distance + ux * shard);
+      g.lineTo(cx + ux * tip, cy + uy * tip);
+      g.lineTo(cx + ux * distance + uy * shard, cy + uy * distance - ux * shard);
+      g.close();
+    }
+    g.fillColor = new Color(accent.r, accent.g, accent.b, 245 * opacity);
+    g.fill();
+    const core = (flash ? 9 : 13) * opacity * opacity;
+    g.ellipse(cx, cy, core + level * opacity, core * .65);
+    g.fillColor = new Color(255, 250, 235, 250 * opacity);
+    g.fill();
+  }
+
+  private drawMessageBurst(g: Graphics, screenX: number, screenY: number, radius: number, level: number, age: number, cell: number) {
     const x = screenX - width / 2, y = height / 2 - screenY;
     const alpha = 1 - age;
-    const reach = radius > 0 ? radius * this.cell : 10 + level * 3;
+    const reach = radius > 0 ? radius * cell : 10 + level * 3;
     if (age < .2) this.drawMessageBubble(g, screenX, screenY, 18 + age * 90, 1 - age / .2);
     const r = reach * Math.min(1, age * 2.4);
     g.circle(x, y, Math.max(1, r));
@@ -1353,13 +1591,13 @@ export class OfficeBattle extends Component {
     }
   }
 
-  private drawPaperclipArc(g: Graphics, effect: any) {
+  private drawPaperclipArc(g: Graphics, effect: any, projection: EffectProjection) {
     const age = effect.total - effect.left;
     const alpha = Math.max(0, 1 - Math.max(0, age - effect.hold) / (effect.total - effect.hold));
-    const x = this.centerX(effect.x) - width / 2;
-    const y = height / 2 - this.centerY(effect.y) + effect.fromLift * this.cell;
-    const toX = this.centerX(effect.toX) - width / 2;
-    const toY = height / 2 - this.centerY(effect.toY) + effect.toLift * this.cell;
+    const x = projection.x(effect.x) - width / 2;
+    const y = height / 2 - projection.y(effect.y) + effect.fromLift * projection.cell;
+    const toX = projection.x(effect.toX) - width / 2;
+    const toY = height / 2 - projection.y(effect.toY) + effect.toLift * projection.cell;
     const dx = toX - x, dy = toY - y, length = Math.hypot(dx, dy);
     const nx = -dy / (length || 1), ny = dx / (length || 1);
     const points = [{ x, y }];
@@ -1570,15 +1808,9 @@ export class OfficeBattle extends Component {
     }
     const entities: Entity[] = [];
     const transients: Entity[] = [];
-    const firstLevel = battle.level === levelOne;
-    for (const stain of battle.coffeeStains) {
-      const alpha = Math.min(1, (stain.expiresAt - battle.clock) / .25);
-      const age = battle.clock - stain.createdAt;
-      const x = this.centerX(stain.x), y = this.centerY(stain.y);
-      const angle = Math.atan2(stain.dy, stain.dx), radius = stain.radius * this.cell;
-      if (age > 0) this.drawCoffeePuddle(ground, x, y, angle, radius, age, alpha, stain.shapePhase);
-      if (age < .28) this.drawCoffeeSpray(overlay, x, y, angle, radius, age / .28, stain.level);
-    }
+    const firstLevel = this.fullBleedBattle;
+    const projection = { x: (x: number) => this.centerX(x), y: (y: number) => this.centerY(y),
+      cell: this.cell, time: this.visualTime };
     for (const object of battle.obstacles) {
       const sourceArt = 'furniture/' + object.type;
       const art = firstLevel && levelOneFurnitureBounds[sourceArt] ? sourceArt + '-trimmed' : sourceArt;
@@ -1590,7 +1822,8 @@ export class OfficeBattle extends Component {
       const y = this.boardTop + (object.y + object.h) * this.cell;
       entities.push({ art, x, y,
         w: visualWidth, h: visualHeight, stretch: tallerDesk, anchor: 1, object });
-      this.healthBar(overlay, x, y - visualHeight - 8, object.hp, object.maxHp, obstacleHealth);
+      const barY = Math.max(y - visualHeight - 6, this.boardTop + object.y * this.cell + 3);
+      this.healthBar(overlay, x, barY, object.hp, object.maxHp, obstacleHealth, .72, obstacleHealthShadow);
     }
     for (const [x, y] of this.battle.level.entrances)
       entities.push({ art: 'props/entrance', x: this.centerX(x) - 4, y: this.centerY(y) + 15, w: 43, h: 75, anchor: 1 });
@@ -1600,60 +1833,9 @@ export class OfficeBattle extends Component {
     for (const tower of battle.towers) {
       const x = this.centerX(tower.x + (tower.w - 1) / 2);
       const y = this.centerY(tower.y + (tower.h - 1) / 2);
-      const time = this.visualTime + tower.x * .09 + tower.y * .17;
-      const idle = time % 1.3;
-      const dip = idle >= .82 && idle < 1.04;
-      let pose = tower.fire > .15 ? 'fire-windup' : tower.fire > .1 ? 'fire-release'
-        : tower.fire > 0 ? 'fire-recover' : dip ? 'idle-dip' : 'idle-open';
-      if (tower.weapon.paper || tower.weapon.stamp || tower.weapon.chain || tower.weapon.message) pose = 'idle-open';
-      if (tower.weapon.coffee) {
-        pose = 'idle-open';
-        const pressure = tower.fire > 0 ? 1 - tower.fire / tower.weapon.coffee.windup : 0;
-        this.drawCoffeeSteam(overlay, x, y, Math.atan2(tower.aimY, tower.aimX), time, pressure);
-      } else if (tower.weapon.beam) {
-        pose = tower.flash ? 'fire' : tower.fire ? 'charge'
-          : time % 1.8 >= 1.35 ? 'idle-glow' : 'idle-open';
-        if (tower.fire) {
-          const tier = tower.weapon.levels[tower.level];
-          this.drawBeam(ground, beamArea(tower, battle.level.grid), 1 - tower.fire / tower.weapon.beam.windup, true, tier.glow, tower.level);
-        }
-      }
-      const sourceArt = towerArt(tower.weapon.levels[tower.level].art, pose);
-      const art = firstLevel && this.frames.has(sourceArt + '-trimmed') ? sourceArt + '-trimmed' : sourceArt;
-      const towerWidth = firstLevel ? tower.w * this.cell : standardCell;
-      const towerSize = this.frames.get(art)!.originalSize;
-      const towerHeight = firstLevel ? towerWidth * towerSize.height / towerSize.width : standardCell;
-      let idleSway = pose === 'idle-dip' ? 4 * Math.sin(Math.PI * (idle - .82) / .22) : 0;
-      const direction = tower.weapon.message ? 0 : Math.atan2(tower.aimY, tower.aimX);
-      const kick = tower.weapon.chain ? tower.flash / .14 * 4 : tower.weapon.stamp ? tower.flash / .18 * 7 : tower.weapon.paper ? tower.flash / .16 * 4 : 0;
-      if (tower.weapon.chain) idleSway = Math.sin(time * 4) * 1.2;
-      if (tower.weapon.stamp) idleSway = Math.sin(time * 3) * 1.3;
-      if (tower.weapon.paper) {
-        idleSway = tower.fire ? Math.sin(time * 75) * 3 : Math.sin(time * 4) * 1.5;
-        const pulse = tower.fire ? .8 : .35 + .25 * Math.sin(time * 4);
-        const cx = x - width / 2 + Math.cos(direction) * 11;
-        const cy = height / 2 - y - Math.sin(direction) * 11;
-        overlay.circle(cx, cy, 2.4);
-        overlay.fillColor = new Color(130, 255, 205, 255 * pulse);
-        overlay.fill();
-      }
-      if (tower.weapon.message) {
-        const pulse = .35 + .15 * Math.sin(time * 4);
-        this.drawMessageBubble(overlay, x + 14, y - 19 - Math.sin(time * 3), 5 + pulse * 2, pulse);
-        if (tower.flash > 0) {
-          const directions = tower.messageFlashDirections;
-          for (let i = 0; i < directions; i++) {
-            const a = i * Math.PI * 2 / directions - Math.PI / 2;
-            overlay.circle(x - width / 2 + Math.cos(a) * 20, height / 2 - y - Math.sin(a) * 20, 3 + tower.flash * 20);
-          }
-          overlay.fillColor = new Color(220, 255, 247, 255 * tower.flash / .12);
-          overlay.fill();
-        }
-      }
       // Keep the base and body at the same depth while recoil moves the sprite.
-      entities.push({ art: towerBase, x, y, w: towerWidth, h: firstLevel ? tower.h * this.cell : standardCell });
-      entities.push({ art, x: x - Math.cos(direction) * kick, y: y - Math.sin(direction) * kick - (tower.weapon.message ? 2 + Math.sin(time * 3) : 0), w: towerWidth, h: towerHeight, depthY: y,
-        angle: -direction * 180 / Math.PI + idleSway, object: tower });
+      const body = this.towerBody(tower, battle, ground, overlay, projection, firstLevel);
+      entities.push({ art: towerBase, x, y, w: body.w, h: firstLevel ? tower.h * this.cell : standardCell }, body);
     }
     const meetingCard = (x: number, y: number, alpha = 255) => {
       this.box(overlay, x - 7, y - 5, 14, 10, new Color(93, 55, 24, alpha));
@@ -1672,12 +1854,7 @@ export class OfficeBattle extends Component {
         pose = battle.clock - enemy.blame.startedAt < .06 ? 'blame-warning'
           : Math.sin(this.visualTime * 9) > 0 ? 'blame-point' : 'blame-point-02';
       }
-      if (enemy.hit > 0 && enemy.hitFeedback) {
-        const { reactionFrames, reactionDuration } = enemy.hitFeedback;
-        const progress = 1 - enemy.hit / reactionDuration;
-        const frame = Math.min(reactionFrames.length - 1, Math.floor(progress * reactionFrames.length));
-        pose = reactionFrames[frame] ?? walk;
-      }
+      pose = this.enemyReactionPose(enemy, pose);
       if ((enemy.stunUntil ?? 0) > battle.clock) {
         pose = 'hit-light';
         this.drawMessageStun(overlay, x, y - 61, enemy.stunUntil - battle.clock, this.visualTime);
@@ -1747,21 +1924,6 @@ export class OfficeBattle extends Component {
       }
     }
     for (let i = speechCount; i < this.speechPool.length; i++) this.speechPool[i].node.active = false;
-    for (const shot of battle.projectiles) {
-      if (shot.message) {
-        this.drawMessageBubble(overlay, this.centerX(shot.x), this.centerY(shot.y) - 12,
-          shot.size * (1 + .04 * Math.sin(this.visualTime * 18)), 1);
-        for (let i = 1; i <= 3; i++) {
-          overlay.circle(this.centerX(shot.x) - width / 2 - shot.dx * i * 6,
-            height / 2 - this.centerY(shot.y) + 12 + shot.dy * i * 6, 3 - i * .5);
-          overlay.fillColor = new Color(205, 255, 240, 120 - i * 25);
-          overlay.fill();
-        }
-        continue;
-      }
-      transients.push({ art: shot.art, x: this.centerX(shot.x), y: this.centerY(shot.y),
-        w: shot.size, h: shot.size, angle: shot.angle });
-    }
     for (const pan of battle.blamePans) {
       const distance = Math.hypot(pan.target.x - pan.fromX, pan.target.y - pan.fromY);
       const remaining = Math.hypot(pan.target.x - pan.x, pan.target.y - pan.y);
@@ -1772,18 +1934,7 @@ export class OfficeBattle extends Component {
         w: 54, h: 46.5, angle: (battle.clock - pan.bornAt) * 420 });
 
     }
-    for (const shell of battle.stampShells) {
-      const progress = 1 - shell.left / shell.total;
-      const x = this.centerX(shell.fromX + (shell.x - shell.fromX) * progress) - width / 2;
-      const y = height / 2 - this.centerY(shell.fromY + (shell.y - shell.fromY) * progress);
-      const lift = Math.sin(progress * Math.PI) * (24 + shell.level * 5);
-      overlay.circle(x, y + lift, 6 + shell.level);
-      overlay.fillColor = new Color(185, 33, 42);
-      overlay.fill();
-      overlay.roundRect(x - 4, y + lift - 4, 8, 8, 1);
-      overlay.fillColor = new Color(255, 213, 140);
-      overlay.fill();
-    }
+    this.drawWeaponEffects(ground, overlay, battle, projection, transients);
     for (const effect of battle.effects) {
       const x = this.centerX(effect.x), y = this.centerY(effect.y);
       const alpha = effect.left / effect.total;
@@ -1804,39 +1955,6 @@ export class OfficeBattle extends Component {
         overlay.strokeColor = new Color(255, 182, 87, 240 * alpha);
         overlay.lineWidth = 3;
         overlay.stroke();
-      } else if (effect.type === 'impact') {
-        if (effect.art) transients.push({ art: effect.art, x, y, w: effect.size, h: effect.size, alpha });
-        else {
-          this.box(overlay, x - effect.size / 2, y - 1, effect.size, 2, new Color(165, 246, 255, 230 * alpha));
-          this.box(overlay, x - 1, y - effect.size / 3, 2, effect.size * 2 / 3, new Color(240, 255, 255, 225 * alpha));
-        }
-      } else if (effect.type === 'message-burst') {
-        this.drawMessageBurst(overlay, x, y - 12, effect.radius, effect.level, 1 - alpha);
-      } else if (effect.type === 'paperclip-arc') {
-        this.drawPaperclipArc(overlay, effect);
-      } else if (effect.type === 'stamp-blast') {
-        this.drawStampBlast(ground, overlay, x, y, effect.radius * this.cell, effect.level, 1 - alpha);
-      } else if (effect.type === 'paper') {
-        this.drawPaperBurst(overlay, x, y, Math.atan2(effect.dy, effect.dx),
-          effect.radius * this.cell, effect.angle, effect.level, 1 - alpha, effect.seed);
-      } else if (effect.type === 'coffee-hit') {
-        const cx = x - width / 2, cy = height / 2 - y;
-        const age = 1 - alpha;
-        for (let i = 0; i < 4 + effect.level * 2; i++) {
-          const angle = i * Math.PI * 2 / (4 + effect.level * 2);
-          const reach = 5 + age * (12 + effect.level * 4);
-          overlay.circle(cx + Math.cos(angle) * reach, cy + Math.sin(angle) * reach * .4 + 7 * Math.sin(age * Math.PI), 2 * alpha);
-        }
-        overlay.fillColor = new Color(255, 172, 88, 235 * alpha);
-        overlay.fill();
-        if (effect.level === 2) {
-          overlay.ellipse(cx, cy, 8 + age * 23, 3 + age * 9);
-          overlay.lineWidth = 2;
-          overlay.strokeColor = new Color(255, 185, 98, 220 * alpha);
-          overlay.stroke();
-        }
-      } else if (effect.type === 'beam') {
-        this.drawBeam(overlay, effect, 1 - alpha, false, effect.glow, effect.level);
       } else if (effect.type === 'escape') {
         this.label(this.worldLabels, 'escape', '有空吗？ −1', goalX, goalY - 93, 16, red);
         this.range(overlay, goalX, goalY - 32, .45 + .55 * (1 - alpha), new Color(243, 78, 57, 115 * alpha));
@@ -1919,9 +2037,9 @@ export class OfficeBattle extends Component {
     g.lineCap = Graphics.LineCap.BUTT;
   }
 
-  private drawBeam(g: Graphics, beam: ReturnType<typeof beamArea>, age: number, charging: boolean, glow: number, level: number) {
-    const x = this.centerX(beam.x) - width / 2, y = height / 2 - this.centerY(beam.y);
-    const length = beam.length * this.cell, spread = beam.width * this.cell;
+  private drawBeam(g: Graphics, beam: ReturnType<typeof beamArea>, age: number, charging: boolean, glow: number, level: number, projection: EffectProjection) {
+    const x = projection.x(beam.x) - width / 2, y = height / 2 - projection.y(beam.y);
+    const length = beam.length * projection.cell, spread = beam.width * projection.cell;
     const fx = beam.dx, fy = -beam.dy, sx = -fy, sy = fx;
     const move = (along: number, across: number) => g.moveTo(x + fx * along + sx * across, y + fy * along + sy * across);
     const line = (along: number, across: number) => g.lineTo(x + fx * along + sx * across, y + fy * along + sy * across);

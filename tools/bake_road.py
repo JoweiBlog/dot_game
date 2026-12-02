@@ -8,10 +8,16 @@ from subprocess import check_output
 from PIL import Image, ImageDraw, ImageOps
 
 
-def bake_road(repo: Path, texture: Path, output: Path):
+def bake_road(repo: Path, texture: Path, output: Path, level=None):
+    config = (
+        "import { cols, rows, paths } from './assets/scripts/config/office-demo.js';"
+        if level is None else
+        f"import {{ {level} }} from './assets/scripts/config/{'level-one' if level == 'levelOne' else 'level-two'}.js';"
+        f"const {{ grid: {{ cols, rows }}, paths }} = {level};"
+    )
     cols, rows, paths = json.loads(check_output(
         ["node", "--input-type=module", "-e",
-         "import { cols, rows, paths } from './assets/scripts/config/level-one.js';"
+         config +
          "console.log(JSON.stringify([cols, rows, paths]));"],
         cwd=repo, text=True,
     ))
@@ -23,18 +29,30 @@ def bake_road(repo: Path, texture: Path, output: Path):
         points = [((x + .5) * cell, (y + .5) * cell) for x, y in path]
         yield points[0]
         for before, corner, after in zip(points, points[1:], points[2:]):
-            enter = tuple(c + 17 * math.copysign(1, a - c) if a != c else c for a, c in zip(before, corner))
-            leave = tuple(c + 17 * math.copysign(1, b - c) if b != c else c for b, c in zip(after, corner))
+            radius = 26 if level is not None else 17
+            enter = tuple(c + radius * math.copysign(1, a - c) if a != c else c for a, c in zip(before, corner))
+            leave = tuple(c + radius * math.copysign(1, b - c) if b != c else c for b, c in zip(after, corner))
             for i in range(17):
                 t = i / 16
-                yield tuple((1 - t) ** 2 * a + 2 * (1 - t) * t * c + t ** 2 * b
-                            for a, c, b in zip(enter, corner, leave))
+                if level is None:
+                    yield tuple((1 - t) ** 2 * a + 2 * (1 - t) * t * c + t ** 2 * b
+                                for a, c, b in zip(enter, corner, leave))
+                else:
+                    angle = t * math.pi / 2
+                    yield tuple(a + b - c + (c - b) * math.cos(angle) + (c - a) * math.sin(angle)
+                                for a, c, b in zip(enter, corner, leave))
         yield points[-1]
 
     masks = [Image.new("L", size) for _ in range(3)]
     painters = [ImageDraw.Draw(mask) for mask in masks]
     for path in paths:
         points = list(polyline(path))
+        if level is not None:
+            # Carry the fabric through the side edges under the entrance and goal sprites.
+            if path[0][0] == 0:
+                points[0] = (-cell / 2, points[0][1])
+            if path[-1][0] == cols - 1:
+                points[-1] = ((cols + .5) * cell, points[-1][1])
         for (x, y), (end_x, end_y) in zip(points, points[1:]):
             steps = max(1, math.ceil(math.hypot(end_x - x, end_y - y) * 2))
             for i in range(steps + 1):
@@ -63,4 +81,7 @@ def bake_road(repo: Path, texture: Path, output: Path):
     road.paste((46, 43, 39, 255), mask=masks[0])
     road.paste(thread.convert("RGBA"), mask=masks[1])
     road.paste(colors.convert("RGBA"), mask=masks[2])
+    if level is not None:
+        road = road.resize((cols * 40, rows * 40), Image.Resampling.LANCZOS)
+        road = road.quantize(colors=64, method=Image.Quantize.FASTOCTREE)
     road.save(output, optimize=True)

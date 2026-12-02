@@ -32,6 +32,7 @@
 | ID | 唯一方案文档 |
 | --- | --- |
 | level-one | [第一关：下班前的第一课](levels/level-one.md) |
+| level-two | [第二关：散会后的走廊](levels/level-two.md) |
 | office-demo | [演示关：办公室准时下班](levels/office-demo.md) |
 
 ## 共用规则与专题

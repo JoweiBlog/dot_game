@@ -7,7 +7,7 @@
 
 ## 方案文档归属
 
-- 新增或迭代关卡时遵守 [跨关卡对象规格与数值规范](docs/standards/level-object-consistency.md)。同一对象的占格、显示与 UI 规格跨关卡统一，关卡战斗数值以倍率作用于对象基础值。
+- 新增或迭代关卡时遵守 [跨关卡对象规格与数值规范](docs/standards/level-object-consistency.md)。后续正式关卡沿用首关的地图边缘与可操作区，使用已有场景资产布置障碍物。同一对象的占格、显示与 UI 规格跨关卡统一，关卡战斗数值以倍率作用于对象基础值。
 
 - 武器、敌人、关卡均按对象维护唯一主 Markdown 文档，分别存放在 `docs/plans/weapons/`、`docs/plans/enemies/` 和 `docs/plans/levels/`，入口和文件映射见 `docs/plans/README.md`。当前方案、参数、素材与表现、case、实际验收及历史迭代都写回该文件，不另建同对象的历史或验收方案 MD。
 - 共用规范独立维护；素材目录 README 只链接主文档。关卡负责出场组合，不重复维护武器与敌人完整属性。新对象先登记索引，更新已有对象先查索引。

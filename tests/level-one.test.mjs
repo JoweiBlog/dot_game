@@ -6,19 +6,19 @@ import { levelOne } from '../assets/scripts/config/level-one.js';
 
 test('the first level has one clear route and keeps the central placements buildable', () => {
   const battle = newBattle(levelOne);
-  assert.deepEqual(battle.level.paths, [[[0, 4], [16, 4]]]);
+  assert.deepEqual(battle.level.paths, [[[0, 4], [20, 4]]]);
   for (let x = 0; x < levelOne.grid.cols; x++) assert.equal(battle.tiles.get(key(x, levelOne.roadRow)), 'road');
-  assert.equal(battle.tiles.size, 17 * 8);
-  assert.equal(battle.tiles.get(key(7, 3)), 'free');
-  assert.equal(battle.obstacles.length, 17);
-  assert.equal([...battle.tiles.values()].filter(tile => tile === 'free').length, 62);
-  assert.equal(battle.tiles.get(key(8, 5)), 'free');
+  assert.equal(battle.tiles.size, 21 * 9);
+  assert.equal(battle.tiles.get(key(9, 3)), 'free');
+  assert.equal(battle.obstacles.length, 30);
+  assert.equal([...battle.tiles.values()].filter(tile => tile === 'free').length, 98);
+  assert.equal(battle.tiles.get(key(10, 5)), 'free');
   assert.deepEqual(battle.obstacles.filter(tile => tile.type === 'desk-double').map(tile => [tile.x, tile.y, tile.w, tile.h]),
-    [[2, 1, 3, 2], [10, 1, 3, 2], [10, 6, 3, 2]]);
+    [[4, 1, 3, 2], [12, 1, 3, 2], [12, 6, 3, 2]]);
   const roadside = [levelOne.roadRow - 1, levelOne.roadRow + 1];
   for (const row of roadside) {
     const planted = Array.from({ length: levelOne.grid.cols }, (_, col) => battle.tiles.get(key(col, row)));
-    const plants = planted.flatMap((tile, col) => tile?.kind === 'obstacle' ? [col] : []);
+    const plants = planted.flatMap((tile, col) => col > 0 && col < levelOne.grid.cols - 1 && tile?.kind === 'obstacle' ? [col] : []);
     assert.equal(plants.length, row < levelOne.roadRow ? 3 : 2);
     for (const col of plants) {
       assert.equal(planted[col].type, 'plant-single');
@@ -34,7 +34,7 @@ for (const crossfire of [false, true]) {
     : 'one upgraded stapler can clear all three waves of the first level', () => {
     const battle = newBattle(levelOne);
     assert.equal(battle.gold, 120);
-    assert.ok(place(battle, 7, 3, weapons.stapler));
+    assert.ok(place(battle, 9, 3, weapons.stapler));
     assert.equal(battle.gold, 80);
     assert.ok(upgrade(battle, battle.towers[0]));
     assert.equal(battle.gold, 35);
@@ -59,7 +59,7 @@ for (const crossfire of [false, true]) {
           shifters.push([battle.wave, battle.waveSpawned, enemy.stats.hp]);
         }
         if (crossfire && !placedCrossfire && battle.wave === 0 && battle.nextWaveAt !== null) {
-          assert.ok(place(battle, 8, 5, weapons.stapler));
+          assert.ok(place(battle, 10, 5, weapons.stapler));
           placedCrossfire = true;
         }
         if (battle.wave !== 1) continue;
@@ -82,3 +82,26 @@ for (const crossfire of [false, true]) {
     assert.equal(battle.phase, 'won');
   });
 }
+
+test('the outer columns fill with single plants and the inner bottom row accepts buildings', () => {
+  const battle = newBattle(levelOne);
+  for (const [x, y] of [[1, 5], [19, 8], [10, 8]]) {
+    assert.equal(battle.tiles.get(key(x, y)), 'free');
+    assert.ok(place(battle, x, y, weapons.stapler));
+  }
+  assert.equal(battle.gold, 0);
+  for (const [x, protectedRows] of [[0, [3]], [20, [3, 5]]]) {
+    for (let y = 0; y < levelOne.grid.rows; y++) {
+      const id = key(x, y);
+      const tile = battle.tiles.get(id);
+      if (y === levelOne.roadRow) assert.equal(tile, 'road');
+      else if (protectedRows.includes(y)) assert.equal(tile, 'protected');
+      else {
+        assert.equal(tile.type, 'plant-single');
+        assert.deepEqual(tile.cells, [id]);
+        assert.equal(tile.hp, obstacleHealth['plant-single']);
+      }
+    }
+  }
+  assert.equal(battle.tiles.get(key(10, 9)), undefined);
+});

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { weaponActionButton as button, weaponActionLayout } from '../assets/scripts/ui/weapon-action-layout.js';
 
+import { levelOne } from '../assets/scripts/config/level-one.js';
+
 const bounds = { left: 60, right: 1060, top: 48, bottom: 566 };
 const layout = (x, y) => weaponActionLayout({ x, y, w: 48, h: 48 }, bounds, button);
 
@@ -16,7 +18,7 @@ test('bottom removal moves right, except at the right corner where it moves left
 test('every map cell keeps both controls visible, separate and outside the weapon', () => {
   for (const grid of [
     { cols: 21, rows: 10, cell: 51, top: 90, safeTop: 48 },
-    { cols: 17, rows: 8, cell: 61.2, top: 62, safeTop: 66 },
+    { ...levelOne.grid, top: 62, safeTop: 66 },
   ]) for (let row = 0; row < grid.rows; row++) for (let col = 0; col < grid.cols; col++) {
     const left = (1120 - grid.cols * grid.cell) / 2;
     const bounds = { left: left + 4, right: 1120 - left - 4, top: grid.safeTop, bottom: grid.top + grid.rows * grid.cell - 4 };

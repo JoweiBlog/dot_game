@@ -79,6 +79,9 @@ shade.save(hud / "build-wheel-shade.png")
 
 bake_road(repo, kit / "road/weave-charcoal.png", art / "road/office-route-woven.png")
 
+for level, filename in (("levelOne", "level-one-woven.png"), ("levelTwo", "level-two-woven.png")):
+    bake_road(repo, kit / "road/weave-charcoal.png", art / "road" / filename, level)
+
 # Keep the clean window header and glass sides outside the playable map.
 with Image.open(repo / "art-source/office-v3/glass-clean.png") as frame:
     xs = (0, 60, frame.width - 60, frame.width)

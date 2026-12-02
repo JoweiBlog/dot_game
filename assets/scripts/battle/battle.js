@@ -191,7 +191,7 @@ export const rules = {
   enemies: waves.reduce((sum, w) => sum + w.count, 0),
 };
 
-/** @typedef {{title: string, count: number, interval: number, hp: number, speed: number, reward: number, roster?: Record<number, string>, batchStarts?: Record<number, number>}} Wave */
+/** @typedef {{title: string, count: number, interval: number, hp: number, speed: number, reward: number, roster?: Record<number, string>, batchStarts?: Record<number, number>, spawnGap?: number, spawnGapByType?: Record<string, number>}} Wave */
 /** @typedef {{grid?: {cols: number, rows: number, cell: number}, paths: number[][][], lengths: number[][], routeTotals: number[], entrances: number[][], goal: number[], waves: Wave[], gold: number, createTiles: typeof createLevelTiles}} OfficeLevel */
 /** @param {OfficeLevel} level */
 export function newBattle(level = demoOffice) {
@@ -647,6 +647,7 @@ export function hitEnemy(b, target, attack, x, y, reactions) {
   if (hitFeedback.impactDuration > 0) b.effects.push({
     type: 'impact', art: hitFeedback.impactArt, size: hitFeedback.impactSize,
     x, y, left: hitFeedback.impactDuration, total: hitFeedback.impactDuration,
+    stapleLevel: hitFeedback.stapleLevel,
   });
   if (recipient) {
     const pan = { owner: target, target: recipient, x: target.x, y: target.y,
@@ -1114,6 +1115,17 @@ function advanceStampShells(b, dt, reactions) {
   });
 }
 
+export function createEnemy(level, wave, route, type, spawnOrder, clock) {
+  const [x, y] = level.paths[route][0];
+  const stats = enemyStats(type, wave);
+  return {
+    level, type, route, x, y, facing: 1, hp: stats.hp, stats, spawnOrder,
+    distance: 0, remaining: Infinity, hit: 0, hitFeedback: null, reactionReadyAt: 0,
+    paperSlowUntil: [0, 0, 0],
+    speech: createDialogue(type, spawnOrder, clock),
+  };
+}
+
 function spawnWaveEnemy(b, wave) {
   if (b.nextWaveAt !== null || b.waveSpawned >= wave.count || b.clock + 1e-8 < b.nextSpawnAt) return;
   if (!b.wavePending) {
@@ -1127,17 +1139,13 @@ function spawnWaveEnemy(b, wave) {
   const [x, y] = b.level.paths[route][0];
   if (b.enemies.some(enemy => isAlive(enemy) && Math.hypot(enemy.x - x, enemy.y - y) < rules.entranceClearance)) return;
   const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
-  const stats = enemyStats(type, wave);
-  b.enemies.push({
-    level: b.level, type, route, x, y, facing: 1, hp: stats.hp, stats, spawnOrder: b.spawned,
-    distance: 0, remaining: Infinity, hit: 0, hitFeedback: null, reactionReadyAt: 0,
-    paperSlowUntil: [0, 0, 0],
-    speech: createDialogue(type, b.spawned, b.clock),
-  });
+  b.enemies.push(createEnemy(b.level, wave, route, type, b.spawned, b.clock));
   b.waveSpawned++;
   b.spawned++;
   b.wavePending--;
-  b.nextSpawnAt = b.clock + rules.spawnGap;
+  const nextType = wave.roster?.[b.waveSpawned] ?? 'office-worker';
+  b.nextSpawnAt = b.clock + Math.max(wave.spawnGap ?? rules.spawnGap,
+    wave.spawnGapByType?.[type] ?? 0, wave.spawnGapByType?.[nextType] ?? 0);
 }
 
 export function tick(b, dt) {
@@ -1222,13 +1230,20 @@ export function tick(b, dt) {
     const { speed, size, muzzle } = tier.projectile ?? levels[0].projectile;
     const distance = aimAt(t, target, x, y);
     const offset = Math.min(muzzle, distance / 2);
+    const fromX = x + t.aimX * offset, fromY = y + t.aimY * offset;
+    const stapleLevel = t.weapon === weapons.stapler ? t.level : undefined;
+    if (stapleLevel !== undefined) {
+      const duration = .13 + .025 * stapleLevel;
+      b.effects.push({ type: 'staple-muzzle', x: fromX, y: fromY, dx: t.aimX, dy: t.aimY,
+        stapleLevel, left: duration, total: duration });
+    }
     b.projectiles.push({
-      weapon: t.weapon, damage, speed, size,
+      weapon: t.weapon, damage, speed, size, fromX, fromY, stapleLevel,
       dx: t.aimX, dy: t.aimY,
       art: (tier.art ?? staplerArt) + '/projectile-staple',
-      x: x + t.aimX * offset, y: y + t.aimY * offset,
+      x: fromX, y: fromY,
       angle: -Math.atan2(t.aimY, t.aimX) * 180 / Math.PI,
-      hitFeedback: { ...(t.weapon.hitFeedback ?? weapons.stapler.hitFeedback), ...tier.impact },
+      hitFeedback: { ...(t.weapon.hitFeedback ?? weapons.stapler.hitFeedback), ...tier.impact, stapleLevel },
     });
   }
   playHitReactions(b, reactions);
