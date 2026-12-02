@@ -33,3 +33,8 @@
 - Cocos 表现代码放在 `assets/scripts/presentation/`，开发验证入口放在 `assets/scripts/debug/`。纯规则不得依赖 `cc`、DOM 或 Node 专用 API。
 - 美术原稿放 `art-source/`，处理工具放 `tools/`，运行素材放 `assets/`；保留资源与脚本的 `.meta` 和 UUID。
 - 新增或迁移目录时同步目录说明、命令和文档链接；不创建暂无用途的空目录。
+
+## 微信小游戏构建
+
+- 使用 `npm run build:wechatgame` 构建到 `build/wechatgame`。通过 Creator 界面构建时运行 `npm run check:wechatgame`。主包和每个声明的分包分别验收，单包最多 4,000,000 字节。
+- 后续关卡可拆为独立分包。选关页使用入口信息，解锁并点击后才加载该关的专用资源。

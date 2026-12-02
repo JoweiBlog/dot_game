@@ -1,14 +1,16 @@
 import {
   _decorator, Canvas, Color, Component, EventMouse, EventTouch, game, Game, Graphics, ImageAsset,
   input, Input, Label, Layers, Mask, Node, ResolutionPolicy, resources, Sprite,
-  SpriteFrame, TTFFont, UITransform, Vec3, view,
+  SpriteFrame, sys, TTFFont, Tween, tween, UITransform, Vec3, view,
 } from 'cc';
 import {
-  beamArea, blameRules, canPlace, canRemove, clear, clockOut, coffeeSlow, newBattle, place, removalRefund, rules,
-  selectPriorityTarget, startWave, targetCenter, tick, upgrade, waves, weapons,
+  beamArea, blameRules, canPlace, canRemove, clear, clockOut, coffeeSlow, demoOffice, newBattle, place, removalRefund, rules,
+  selectPriorityTarget, startWave, targetCenter, tick, upgrade, weapons,
 } from '../battle/battle.js';
-import { cols, entrances, goal, key, paths, rows } from '../config/level-one.js';
+import { cols, key, rows } from '../config/level-one.js';
+import { teachingOffice } from '../config/teaching-office.js';
 import { DEV } from 'cc/env';
+import { buildWheelSlots, wheelItemRadius } from '../ui/build-wheel-layout.js';
 import { weaponActionLayout } from '../ui/weapon-action-layout.js';
 import { createProgressChaserCase } from '../debug/progress-chaser-case.js';
 import { createBlameShifterCase } from '../debug/blame-shifter-case.js';
@@ -17,21 +19,43 @@ import { EnemySpeechBubble } from './EnemySpeechBubble';
 
 const width = 1120;
 const height = 630;
-const cell = 48;
-const left = 56;
-const top = 90;
-const boardWidth = cols * cell;
+const battleHudWidth = 684;
+const battleHudHeight = 44;
+const teachingHudHeight = 34;
+const menuPanel = { x: 358, y: 183, w: 404, h: 264 };
+const stageCount = 10;
+const progressKey = 'dot-game.cleared-stages.v2';
+const seenKey = 'dot-game.seen-enemies.v1';
+const stages = [teachingOffice];
+const playableDemo = { ...demoOffice, waves: demoOffice.waves.map((wave, i) => ({
+  ...wave, count: [10, 14, 18][i], interval: wave.interval + 1,
+})) };
+const tutorialTile = teachingOffice.tutorial.build;
+const enemyGuide = {
+  'office-worker': ['普通员工', '抱着文件来找你，沿走道直奔工位。', '特性：稳定行进，无主动技能。', '弱点：在直路旁集中火力。'],
+  'blame-shifter': ['甩锅侠', '扛着黑锅来找人接手。', '身边有同事时，他会把这一下甩给别人。', '锅在空中时继续打他，或先清掉同事。'],
+  'meeting-caller': ['拉会王', '临下班还想拉同事开会。', '特性：发出邀请，让附近同事短时加速。', '弱点：邀请前有明显预备动作。'],
+  'progress-chaser': ['进度追问王', '举着待办板追问进度。', '特性：间歇冲刺，随后停步翻单。', '弱点：等他停步时集中火力。'],
+} as const;
+type EnemyKind = keyof typeof enemyGuide;
+const weaponEffects = ['直线出针，命中首个目标', '蓄力后发出贯穿光束', '溅出的咖啡使敌人减速',
+  '纸屑造成伤害与减速', '盖章造成范围伤害', '在敌人之间弹跳', '向固定方向发消息，可造成眩晕'];
+const cell = 51;
+const standardBoardTop = 90;
+const teachingBoardTop = 62;
+const standardBoardWidth = cols * cell;
 const boardHeight = rows * cell;
+const carpetTile = cell * 1.2;
+const battleHudInset = 12;
 const step = 1 / 60;
-const shelf = { x: 24, y: 577, w: 1072, h: 45, cardWidth: 172, pitch: 184 };
-const shelfWeapons = [
+const inventory = [
   weapons.stapler, weapons.projector, weapons.coffeeMachine, weapons.shredder, weapons.stampCannon, weapons.paperclip, weapons.messageStorm,
 ];
-const shelfContentWidth = (shelfWeapons.length - 1) * shelf.pitch + shelf.cardWidth;
-const shelfInset = Math.max(0, (shelf.w - shelfContentWidth) / 2);
-const inventory = shelfWeapons.map((weapon, index) => ({ weapon, x: shelf.x + shelfInset + index * shelf.pitch }));
-const shelfScrollMax = Math.max(0, shelfContentWidth - shelf.w);
-const shelfOverscroll = 34;
+const loadoutLimit = 6;
+const loadoutCardWidth = 136;
+const loadoutCardHeight = 146;
+const loadoutPitch = 156;
+type Weapon = (typeof inventory)[number];
 const officeProps = ['desk-single', 'desk-double', 'plant-single', 'planter-short',
   'planter-long', 'meeting-long', 'meeting-round', 'cabinet-short', 'cabinet-long'];
 const actor = 'enemies/office-worker/';
@@ -59,8 +83,6 @@ const enemyHealth = [healthTrack, healthBase, healthFill, healthGloss];
 const actionWidth = 90;
 const actionHeight = 36;
 const actionGap = 6;
-const centerX = (x: number) => left + (x + .5) * cell;
-const centerY = (y: number) => top + (y + .5) * cell;
 const assets = new Set([
   'carpet/weave-light-vertical', 'carpet/weave-dark-horizontal',
   towerBase,
@@ -71,11 +93,11 @@ const assets = new Set([
   ...enemyPoses.map(pose => actor + pose),
   ...enemyPoses.map(pose => blameShifter + pose),
   ...['blame-warning', 'blame-point', 'blame-point-02', 'blame-fail', 'pan'].map(pose => blameShifter + pose),
-  ...['logo', 'coin', 'speech-body', 'speech-tail',
-    'action-remove', 'action-upgrade'].map(name => 'hud/' + name),
+  ...['coin', 'speech-body', 'speech-tail',
+    'action-remove', 'action-upgrade', 'build-wheel-shade'].map(name => 'hud/' + name),
   'glass-0-0', 'glass-0-1', 'glass-0-2', 'glass-1-0', 'glass-1-2',
 ]);
-for (const { weapon } of inventory) {
+for (const weapon of inventory) {
   const { hitFeedback, levels } = weapon;
   for (const level of levels) {
     const poses = ('coffee' in weapon || 'paper' in weapon || 'stamp' in weapon || 'chain' in weapon || 'message' in weapon) ? ['idle-open'] : 'beam' in weapon ? projectorPoses : staplerPoses;
@@ -91,6 +113,10 @@ for (const { weapon } of inventory) {
 }
 
 type Point = { x: number; y: number };
+declare const wx: undefined | {
+  getWindowInfo?: () => { windowWidth: number; windowHeight: number };
+  getMenuButtonBoundingClientRect?: () => { left: number; right: number; top: number; bottom: number };
+};
 type Bounds = { x: number; y: number; w: number; h: number };
 type Entity = { art: string; x: number; y: number; w: number; h: number; depthY?: number; anchor?: number; facing?: number; alpha?: number; angle?: number; object?: object };
 type Control = Bounds & { action?: () => void };
@@ -105,12 +131,20 @@ export class OfficeBattle extends Component {
   private progressCase = false;
   private enemyCaseStop = '';
   private selected: any = null;
-  private drag: Point | null = null;
-  private dragWeapon: (typeof inventory)[number]['weapon'] | null = null;
-  private shelfOffset = 0;
-  private shelfGesture: { start: Point; offset: number; item?: typeof inventory[number]; scrolling: boolean } | null = null;
-  private shelfContent!: Node;
-  private shelfInk!: Graphics;
+  private loadout: Weapon[] = [];
+  private loadoutUI: { stage: number; belt: Node; cards: Map<Weapon, Node>; ink: Graphics } | null = null;
+  private loadoutOffset = 0;
+  private loadoutSwipeOffset: number | null = null;
+  private buildTile: Point | null = null;
+  private buildOpenedAt = 0;
+  private buildControls: Control[] = [];
+  private pointerStart: Point | null = null;
+  private pointerMoved = false;
+  private exitPrompt = false;
+  private pausedBeforeExit = false;
+  private buildWheel!: Node;
+  private buildShade!: Sprite;
+  private buildIcons: Sprite[] = [];
   private touchId: number | null = null;
   private paused = false;
   private elapsed = 0;
@@ -118,6 +152,19 @@ export class OfficeBattle extends Component {
   private clockOutStartedAt = 0;
   private ready = false;
   private root!: Node;
+  private menu: Node | null = null;
+  private clearedStages = 0;
+  private selectedStage = 0;
+  private tutorial = 0;
+  private firstClear = false;
+  private seen = new Set<EnemyKind>();
+  private enemyIntro: EnemyKind | null = null;
+  private introArt!: Sprite;
+  private codexPreview: { enemy: Sprite; weapon?: Sprite; ink: Graphics; kind: EnemyKind;
+    battle?: ReturnType<typeof newBattle>; elapsed: number; hit: number; hp: number } | null = null;
+  private glass!: Node;
+  private menuControls: Control[] = [];
+  private pressedMenuControl: Control | undefined;
   private scenery!: Node;
   private groundInk!: Graphics;
   private actors!: Node;
@@ -126,7 +173,6 @@ export class OfficeBattle extends Component {
   private speechLayer!: Node;
   private controlsInk!: Graphics;
   private textLayer!: Node;
-  private dragSprite!: Sprite;
   private frames = new Map<string, SpriteFrame>();
   private chineseFont: TTFFont | null = null;
   private numberFont: TTFFont | null = null;
@@ -137,6 +183,147 @@ export class OfficeBattle extends Component {
   private actionSprites = new Map<ObjectAction, { icon: Sprite; coin: Sprite }>();
   private objectHits: Array<{ bounds: Bounds; object: object }> = [];
   private usedLabels = new Set<string>();
+
+  private content!: Node;
+  private safeContentWidth = width;
+  private safeHudLeft = 0;
+  private rebuildMenuLayout: (() => void) | null = null;
+
+  private get sideSpace() { return (this.safeContentWidth - width) / 2; }
+
+  private get loadoutBelt() {
+    return { x: 72 - this.sideSpace, y: 312, w: 976 + this.sideSpace * 2, h: 194 };
+  }
+
+  private loadoutSlotX(index: number) {
+    return 156 - this.sideSpace + index * (808 + this.sideSpace * 2) / (loadoutLimit - 1);
+  }
+
+  private refreshScreenLayout() {
+    const previousWidth = this.safeContentWidth;
+    this.layoutScreen();
+    if (Math.abs(this.safeContentWidth - previousWidth) < .5 || !this.rebuildMenuLayout) return;
+    this.touchId = null;
+    this.pointerStart = null;
+    this.pressedMenuControl = undefined;
+    this.rebuildMenuLayout();
+  }
+  private backdrop!: Graphics;
+  private officeSurround!: Node;
+  private openingArt!: Sprite;
+
+  private get fullBleedBattle() { return this.ready && this.battle.level === teachingOffice; }
+
+  private get boardTop() { return this.battle.level === teachingOffice ? teachingBoardTop : standardBoardTop; }
+  private get boardBottom() { return this.boardTop + boardHeight; }
+
+  private get hudHeight() { return this.fullBleedBattle ? teachingHudHeight : battleHudHeight; }
+  private get boardLeft() { return (width - standardBoardWidth) / 2; }
+
+  private centerX(x: number) { return this.boardLeft + (x + .5) * cell; }
+
+  private centerY(y: number) { return this.boardTop + (y + .5) * cell; }
+
+  private layoutScreen() {
+    const visible = view.getVisibleSize();
+    if (visible.width <= 0 || visible.height <= 0) return;
+    const safe = sys.getSafeAreaRect(false);
+    const clamp = (value: number, limit: number) => Math.max(0, Math.min(limit, value));
+    let left = clamp(safe.x, visible.width), right = clamp(safe.xMax, visible.width);
+    let bottom = clamp(safe.y, visible.height), top = clamp(safe.yMax, visible.height);
+    if (right <= left || top <= bottom) {
+      left = bottom = 0;
+      right = visible.width;
+      top = visible.height;
+    }
+
+    const frameHeight = this.fullBleedBattle ? this.boardBottom + 8 : height;
+    const frameWidth = this.fullBleedBattle ? standardBoardWidth : width;
+    let scale = 0;
+    if (sys.platform === sys.Platform.WECHAT_GAME && typeof wx !== 'undefined') {
+      const window = wx.getWindowInfo?.();
+      const button = wx.getMenuButtonBoundingClientRect?.();
+      if (window && window.windowWidth > 0 && window.windowHeight > 0) {
+        const sx = visible.width / window.windowWidth, sy = visible.height / window.windowHeight;
+        // Keep primary content inside the device safe area with a small edge gap.
+        const edgePadding = this.fullBleedBattle ? 3 : 6;
+        left += edgePadding * sx;
+        right -= edgePadding * sx;
+        bottom = Math.max(bottom + 4 * sy, 12 * sy);
+        const validButton = button && button.right > button.left && button.bottom > button.top;
+        const capsuleBottom = validButton ? button.bottom : 44;
+        const bodyTop = Math.min(top, visible.height - (capsuleBottom + 6) * sy);
+        const availableWidth = this.fullBleedBattle ? visible.width : right - left;
+        const battleScale = Math.min(availableWidth / frameWidth, (top - bottom) / frameHeight,
+          (bodyTop - bottom) / (frameHeight - battleHudHeight));
+        // Leave space for WeChat's gamepad shortcut to the left of the capsule.
+        const hudRight = validButton ? Math.min(right, (button.left - 62) * sx) : left;
+        if (this.ready && battleScale > 0 && left + (battleHudInset + battleHudWidth) * battleScale <= hudRight) {
+          scale = battleScale;
+          top = bottom + frameHeight * scale;
+        } else {
+          top = bodyTop;
+        }
+      }
+    }
+    const availableWidth = this.fullBleedBattle ? visible.width : right - left;
+    if (!scale) scale = Math.min(availableWidth / frameWidth, (top - bottom) / frameHeight);
+    if (scale > 0) {
+      this.safeContentWidth = sys.platform === sys.Platform.WECHAT_GAME ? (right - left) / scale : width;
+      this.safeHudLeft = width / 2 + (left - visible.width / 2) / scale;
+      this.content.setScale(scale, scale, 1);
+      this.content.setPosition(this.fullBleedBattle ? 0 : (left + right - visible.width) / 2,
+        (bottom + top - visible.height + (frameHeight - height) * scale) / 2);
+    }
+    this.backdrop.clear();
+    this.box(this.backdrop, (width - visible.width) / 2, (height - visible.height) / 2,
+      visible.width, visible.height, new Color(15, 32, 35));
+    if (this.glass) this.glass.active = !this.fullBleedBattle;
+    this.officeSurround.active = this.fullBleedBattle && scale > 0;
+    if (this.officeSurround.active) this.drawOfficeSurround(visible.width, visible.height, scale);
+    if (this.openingArt.node.active) {
+      const cover = Math.max(visible.width / width, visible.height / height);
+      this.drawSprite(this.openingArt, { art: 'hud/menu-background', x: width / 2, y: height / 2,
+        w: width * cover, h: height * cover }, true);
+    }
+  }
+
+  private drawOfficeSurround(screenWidth: number, screenHeight: number, scale: number) {
+    for (const child of this.officeSurround.children.slice()) {
+      child.removeFromParent();
+      child.destroy();
+    }
+    const screenLeft = (width - screenWidth) / 2;
+    const screenTop = (height - screenHeight) / 2;
+    const screenRight = screenLeft + screenWidth;
+    const screenBottom = screenTop + screenHeight;
+    const projectY = (y: number) => height / 2 - this.content.position.y + (y - height / 2) * scale;
+    const wallTop = projectY(this.hudHeight), floorTop = projectY(this.boardTop);
+    const tileSize = carpetTile * scale;
+    const firstColumn = Math.floor(-screenWidth / (2 * tileSize));
+
+    this.box(this.backdrop, screenLeft, screenTop, screenWidth, wallTop - screenTop, new Color(16, 42, 47));
+    this.stamp(this.officeSurround, 'glass-0-1', width / 2, (wallTop + floorTop) / 2,
+      screenWidth, floorTop - wallTop, true);
+
+    for (let row = 0, y = floorTop; y < screenBottom; row++, y += tileSize) {
+      for (let col = firstColumn, x = width / 2 + col * tileSize; x < screenRight; col++, x += tileSize) {
+        this.stamp(this.officeSurround, this.carpetArt(row, col),
+          x + tileSize / 2, y + tileSize / 2, tileSize, tileSize, true);
+      }
+    }
+  }
+
+  private drawOfficeColumn(g: Graphics, x: number, y: number, scale = 1) {
+    this.box(g, x - 11 * scale, y - 13 * scale, 25 * scale, 28 * scale, new Color(48, 47, 41, 175));
+    this.box(g, x - 14 * scale, y - 15 * scale, 24 * scale, 25 * scale,
+      new Color(153, 147, 124), new Color(89, 86, 71));
+    this.box(g, x - 11 * scale, y - 12 * scale, 18 * scale, 4 * scale, new Color(217, 202, 163));
+  }
+
+  private carpetArt(row: number, col: number) {
+    return (row + col) % 2 === 0 ? 'carpet/weave-light-vertical' : 'carpet/weave-dark-horizontal';
+  }
 
   async start() {
     if (DEV && typeof location !== 'undefined') {
@@ -157,29 +344,40 @@ export class OfficeBattle extends Component {
         this.weaponCase = true;
       }
     }
-    view.setDesignResolutionSize(width, height, ResolutionPolicy.SHOW_ALL);
-    this.root = this.child(this.node, 'OfficeBattle');
+    view.setDesignResolutionSize(width, height, ResolutionPolicy.FIXED_HEIGHT);
+    this.backdrop = this.child(this.node, '全屏底色').addComponent(Graphics);
+    this.officeSurround = this.child(this.node, '首关全屏地毯及玻璃墙');
+    this.openingArt = this.sprite(this.node, '全屏开场背景');
+    this.openingArt.node.active = false;
+    this.content = this.child(this.node, '安全区域内容');
+    this.layoutScreen();
+    view.on('design-resolution-changed', this.refreshScreenLayout, this);
+    game.on(Game.EVENT_SHOW, this.refreshScreenLayout, this);
+    this.root = this.child(this.content, 'OfficeBattle');
     this.root.getComponent(UITransform)!.setContentSize(width, height);
     this.scenery = this.child(this.root, '地面及道路');
     this.groundInk = this.child(this.root, '地面交互').addComponent(Graphics);
     this.actors = this.child(this.root, '纵深实体');
     this.worldInk = this.child(this.root, '战斗反馈').addComponent(Graphics);
     this.worldLabels = this.child(this.root, '场景文字');
-    const frame = this.child(this.root, '外围玻璃');
+    const frame = this.glass = this.child(this.root, '外围玻璃');
     this.speechLayer = this.child(this.root, '敌人台词');
+    this.buildShade = this.sprite(this.root, '建造柔边阴影');
+    this.buildShade.node.active = false;
     this.controlsInk = this.child(this.root, '战斗界面').addComponent(Graphics);
     this.textLayer = this.child(this.root, '界面内容');
-    const viewport = this.child(this.textLayer, '武器库裁切区');
-    this.at(viewport, shelf.x + shelf.w / 2, shelf.y + shelf.h / 2);
-    viewport.getComponent(UITransform)!.setContentSize(shelf.w, shelf.h);
-    viewport.addComponent(Mask);
-    this.shelfContent = this.child(viewport, '武器卡片');
-    this.shelfInk = this.child(this.shelfContent, '卡片底色').addComponent(Graphics);
-    this.dragSprite = this.sprite(this.root, '拖拽武器预览');
-    this.dragSprite.node.active = false;
+    this.buildWheel = this.child(this.root, '建造武器轮');
+    this.buildWheel.active = false;
+    this.buildIcons = Array.from({ length: loadoutLimit }, () => this.sprite(this.buildWheel, '武器图标'));
+    this.introArt = this.sprite(this.root, '敌人行动预览');
+    this.introArt.node.active = false;
     this.label(this.textLayer, 'loading', '正在加载办公室…', width / 2, height / 2, 26);
     try {
-      const artReady = Promise.all(Array.from(assets, name => new Promise<void>((resolve, reject) => {
+      const showMenu = !this.enemyCase && !this.progressCase && !this.weaponCase;
+      // Creator's WeChat bundle can lower spread to Array.concat, which does not expand a Set.
+      const requiredArt = Array.from(assets);
+      if (showMenu) requiredArt.push('hud/menu-background', 'hud/menu-frost');
+      const artReady = Promise.all(requiredArt.map(name => new Promise<void>((resolve, reject) => {
         resources.load('office/' + name, ImageAsset, (error, image) => {
           if (error) return reject(new Error(name + ': ' + error.message));
           if (this.isValid) this.frames.set(name, SpriteFrame.createWithImage(image));
@@ -197,8 +395,16 @@ export class OfficeBattle extends Component {
       speech.insetTop = speech.insetBottom = 9;
       this.labels.loading.node.active = false;
       this.buildMap(frame);
-      this.ready = true;
-      this.render();
+      if (showMenu) {
+        this.root.active = false;
+        this.loadProgress();
+        try { for (const kind of (sys.localStorage.getItem(seenKey) ?? '').split(',')) {
+          if (Object.prototype.hasOwnProperty.call(enemyGuide, kind)) this.seen.add(kind as EnemyKind);
+        } } catch (error) { console.warn(error); }
+        this.buildMenu();
+      } else {
+        this.enterBattle();
+      }
       input.on(Input.EventType.TOUCH_START, this.begin, this);
       input.on(Input.EventType.TOUCH_MOVE, this.move, this);
       input.on(Input.EventType.TOUCH_END, this.end, this);
@@ -213,6 +419,501 @@ export class OfficeBattle extends Component {
     }
   }
 
+  private buildMenu(resetOpen = false, resetFailed = false) {
+    const menu = this.menu = this.child(this.content, '游戏菜单');
+    const { x, y, w, h } = menuPanel;
+    this.openingArt.node.active = true;
+    this.layoutScreen();
+    this.stamp(menu, 'hud/menu-frost', x + w / 2, y + h / 2, w, h, true);
+    const ink = this.child(menu, '菜单按钮').addComponent(Graphics);
+    this.label(menu, 'menuTitle', '滴！下班', width / 2, 245, 44);
+    const start = { x: 448, y: 282, w: 224, h: 46 };
+    this.box(ink, start.x, start.y, start.w, start.h, gold);
+    this.label(menu, 'menuStart', '开始游戏', width / 2, 305, 25, new Color(34, 25, 22));
+    const help = { x: 448, y: 337, w: 224, h: 38 };
+    this.box(ink, help.x, help.y, help.w, help.h, new Color(24, 34, 49, 175));
+    this.label(menu, 'menuHelp', '玩法说明', width / 2, 356, 20);
+    const hint = this.label(menu, 'menuHint', '点空地，再点武器，准备好后开始防守', width / 2, 399, 17);
+    hint.node.active = false;
+    this.menuControls = [
+      { ...start, action: () => this.buildStageSelect() },
+      { ...help, action: () => { hint.node.active = !hint.node.active; } },
+    ];
+    for (const [i, title] of ['武器图鉴', '敌人图鉴'].entries()) {
+      const entry = { x: 24 + i * 134, y: 562, w: 122, h: 44 };
+      this.box(ink, entry.x, entry.y, entry.w, entry.h, new Color(16, 42, 47, 236));
+      this.label(menu, 'codexEntry' + i, title, entry.x + 61, 584, 20);
+      this.menuControls.push({ ...entry, action: () => this.buildCodex(i === 0) });
+    }
+    const reset = { x: 952, y: 562, w: 144, h: 44 };
+    this.box(ink, reset.x, reset.y, reset.w, reset.h, new Color(16, 42, 47, 236));
+    this.label(menu, 'menuReset', '数据重置', 1024, 584, 20);
+    this.menuControls.push({ ...reset, action: () => this.showResetMenu() });
+    if (!resetOpen) return;
+
+    const overlay = this.child(menu, '数据重置确认');
+    const modal = overlay.addComponent(Graphics);
+    this.box(modal, 0, 0, width, height, new Color(9, 19, 22, 176));
+    this.box(modal, 324, 205, 472, 220, new Color(19, 48, 51), new Color(115, 147, 130));
+    this.label(overlay, 'resetTitle', '重置游戏数据？', 560, 247, 28);
+    this.label(overlay, 'resetHint', resetFailed ? '重置失败，请重试' : '通关、武器解锁和遇敌记录将清空', 560, 300, 20);
+    const cancel = { x: 403, y: 350, w: 132, h: 44 };
+    const confirm = { x: 585, y: 350, w: 132, h: 44 };
+    this.box(modal, cancel.x, cancel.y, cancel.w, cancel.h, new Color(35, 71, 75));
+    this.box(modal, confirm.x, confirm.y, confirm.w, confirm.h, gold);
+    this.label(overlay, 'resetCancel', '取消', 469, 372, 20);
+    this.label(overlay, 'resetConfirm', '确认重置', 651, 372, 20, new Color(31, 33, 26));
+    this.menuControls = [
+      { ...cancel, action: () => { this.clearMenu(); this.buildMenu(); } },
+      { ...confirm, action: () => this.resetGameData() },
+    ];
+  }
+
+  private showResetMenu(failed = false) {
+    this.clearMenu();
+    this.buildMenu(true, failed);
+  }
+
+  private resetGameData() {
+    try {
+      sys.localStorage.removeItem(seenKey);
+      sys.localStorage.removeItem(progressKey);
+    } catch (error) {
+      console.warn('Unable to reset game progress', error);
+      this.showResetMenu(true);
+      return;
+    }
+    this.clearedStages = 0;
+    this.seen.clear();
+    this.loadout = [];
+    this.selectedStage = 0;
+    this.resetBattle();
+    this.clearMenu();
+    this.buildMenu();
+  }
+
+  private clearMenu() {
+    this.rebuildMenuLayout = null;
+    if (!this.menu) return;
+    for (const [id, label] of Object.entries(this.labels)) {
+      for (let parent = label.node.parent; parent; parent = parent.parent) {
+        if (parent !== this.menu) continue;
+        delete this.labels[id];
+        break;
+      }
+    }
+    if (this.loadoutUI) {
+      for (const card of this.loadoutUI.cards.values()) Tween.stopAllByTarget(card);
+      this.loadoutUI = null;
+    }
+    this.loadoutSwipeOffset = null;
+    this.codexPreview = null;
+    this.openingArt.node.active = false;
+    this.menu.destroy();
+    this.menu = null;
+    this.menuControls = [];
+  }
+
+  private buildCodex(weaponBook: boolean, detail?: number, level = 0) {
+    this.clearMenu();
+    this.rebuildMenuLayout = () => this.buildCodex(weaponBook, detail, level);
+    const menu = this.menu = this.child(this.content, weaponBook ? '武器图鉴' : '敌人图鉴');
+    const g = this.child(menu, '图鉴面板').addComponent(Graphics);
+    this.box(g, 0, 0, width, height, new Color(15, 32, 35));
+    this.label(menu, 'codexTitle', weaponBook ? '武器图鉴' : '敌人图鉴', 560, 62, 34);
+    const back = { x: 28 - this.sideSpace, y: 28, w: 112, h: 43 };
+    this.box(g, back.x, back.y, back.w, back.h, new Color(35, 71, 75));
+    this.label(menu, 'codexBack', '返回', back.x + back.w / 2, 50, 20);
+    this.menuControls = [{ ...back, action: () => { this.clearMenu(); this.buildMenu(); } }];
+    const enemies = Object.keys(enemyGuide) as EnemyKind[];
+    const count = weaponBook ? inventory.length : enemies.length;
+    if (detail === undefined) {
+      for (let i = 0; i < count; i++) {
+        const cardWidth = (this.safeContentWidth - 200 - 3 * 24) / 4;
+        const x = 100 - this.sideSpace + (i % 4) * (cardWidth + 24);
+        const y = 120 + Math.floor(i / 4) * 214;
+        const weapon = inventory[i];
+        const kind = enemies[i];
+        this.box(g, x, y, cardWidth, 178, new Color(29, 57, 61));
+        this.stamp(menu, weaponBook ? towerArt(weapon.levels[0].art, 'idle-open') : enemyArt(kind) + 'walk-01',
+          x + cardWidth / 2, y + 68, 100, 100);
+        this.label(menu, 'codexName' + i, weaponBook ? weapon.name : enemyGuide[kind][0], x + cardWidth / 2, y + 141, 22);
+        this.menuControls.push({ x, y, w: cardWidth, h: 178, action: () => this.buildCodex(weaponBook, i) });
+      }
+      return;
+    }
+    this.menuControls[0].action = () => this.buildCodex(weaponBook);
+    const weapon = inventory[detail];
+    const kind = enemies[detail];
+    this.box(g, 188, 150, 744, 355, new Color(23, 52, 55), gold);
+    const previewBounds = { x: 210, y: 184, w: 264, h: 247 };
+    const { x, y, w, h } = previewBounds;
+    this.box(g, x, y, w, h, new Color(15, 36, 39));
+    const viewport = this.child(menu, '图鉴演示裁切区域');
+    this.at(viewport, x + w / 2, y + h / 2);
+    viewport.getComponent(UITransform)!.setContentSize(w, h);
+    viewport.addComponent(Mask);
+    const content = this.child(viewport, '图鉴演示内容');
+    // Keep preview drawing in the same design coordinates as the rest of the menu.
+    content.setPosition(-viewport.position.x, -viewport.position.y);
+    const preview = this.codexPreview = {
+      kind: weaponBook ? 'office-worker' : kind, enemy: this.sprite(content, '演示敌人'),
+      weapon: weaponBook ? this.sprite(content, '演示武器') : undefined,
+      ink: this.child(content, '演示反馈').addComponent(Graphics), elapsed: 0, hit: 0, hp: 999,
+      battle: weaponBook ? this.createWeaponPreview(weapon, level) : undefined,
+    };
+    this.renderCodexPreview(preview, 0);
+    if (weaponBook) {
+      this.label(menu, 'codexDetail', weapon.name, 653, 212, 31);
+      const tier = weapon.levels[level] as { damage?: number; cycle?: number; range: number };
+      const cooldown = tier.cycle ?? ('cooldown' in weapon ? weapon.cooldown : 'coffee' in weapon ? weapon.coffee.cycle : undefined);
+      const damage = tier.damage === undefined ? '按技能结算' : String(tier.damage);
+      this.label(menu, 'codexDamage', '伤害 ' + damage + '    感应半径 ' + tier.range, 653, 278, 21);
+      this.label(menu, 'codexSpeed', cooldown === undefined ? '攻速随技能结算' : '攻击间隔 ' + cooldown + ' 秒', 653, 327, 21);
+      this.label(menu, 'codexEffect', weaponEffects[detail], 653, 379, 20);
+      this.label(menu, 'codexUnlock', this.weaponUnlocked(weapon) ? '已解锁' : '未解锁', 653, 435, 20, gold);
+      for (let i = 0; i < weapon.levels.length; i++) {
+        const button = { x: 222 + i * 82, y: 444, w: 74, h: 37 };
+        this.box(g, button.x, button.y, button.w, button.h, i === level ? gold : new Color(40, 70, 70));
+        this.label(menu, 'previewLevel' + i, 'V' + (i + 1), button.x + 37, button.y + 18, 19, i === level ? ink : cream);
+        this.menuControls.push({ ...button, action: () => this.buildCodex(true, detail, i) });
+      }
+    } else {
+      for (const [i, line] of enemyGuide[kind].entries()) this.label(menu, 'codexEnemy' + i, line, 652, 212 + i * 54, i ? 20 : 31);
+      this.label(menu, 'codexEnemyAttack', '到达工位时扣除一段防线', 652, 440, 19, gold);
+    }
+  }
+
+  private createWeaponPreview(weapon: Weapon, level: number) {
+    const demo = newBattle({ ...teachingOffice, paths: [[[11, 4], [20, 4]]],
+      lengths: [[9]], routeTotals: [9], createTiles: () => new Map([[key(9, 4), 'free']]), waves: [{ title: '', count: 1, interval: 1, hp: 999, speed: .20, reward: 0 }] });
+    place(demo, 9, 4, weapon);
+    demo.towers[0].level = level;
+    startWave(demo);
+    demo.nextSpawnAt = demo.nextBatchAt = 0;
+    return demo;
+  }
+
+  private renderCodexPreview(preview: NonNullable<OfficeBattle['codexPreview']>, dt: number) {
+    preview.elapsed += dt;
+    if (!preview.battle || !preview.weapon) {
+      this.drawWalkPreview(preview.enemy, preview.kind, 265, 418, 310, preview.elapsed);
+      return;
+    }
+    const { battle, ink: g } = preview;
+    if (preview.elapsed >= 7) {
+      preview.elapsed = preview.hit = 0;
+      preview.hp = 999;
+      preview.battle = this.createWeaponPreview(battle.towers[0].weapon, battle.towers[0].level);
+      return;
+    }
+    if (dt > 0) tick(battle, dt);
+    const tower = battle.towers[0];
+    const tier = tower.weapon.levels[tower.level];
+    const enemy = battle.enemies[0];
+    const px = (x: number) => 252 + (x - 9) * 64;
+    const py = (y: number) => 311 + (y - 4) * 38;
+    const firing = tower.fire > 0;
+    const pose = 'beam' in tower.weapon ? (firing ? 'fire' : 'idle-open')
+      : tower.weapon === weapons.stapler && firing ? 'fire-release' : 'idle-open';
+    this.drawSprite(preview.weapon, { art: towerArt(tier.art, pose), x: 252, y: 311, w: 82, h: 82 });
+    g.clear();
+    if (!enemy) return;
+    if (enemy.hp < preview.hp) preview.hit = .22;
+    preview.hp = enemy.hp;
+    preview.hit = Math.max(0, preview.hit - dt);
+    const ex = px(enemy.x), ey = py(enemy.y);
+    const hitPose = enemy.hitFeedback?.reactionFrames?.[0] ?? 'hit-light';
+    const walk = enemyPoses[Math.floor(preview.elapsed * 9) % 4];
+    this.drawSprite(preview.enemy, { art: actor + (preview.hit ? hitPose : walk),
+      x: ex, y: ey, w: 94, h: 98, facing: -1, angle: preview.hit ? -7 : 0 });
+    for (const shot of battle.projectiles) {
+      const x = px(shot.x), y = py(shot.y);
+      if (x < 216 || x > 466 || y < 198 || y > 415) continue;
+      g.circle(x - width / 2, height / 2 - y, shot.message ? 5 : 2.5);
+      g.fillColor = shot.message ? new Color(133, 240, 203) : gold;
+      g.fill();
+    }
+    for (const shell of battle.stampShells) {
+      const t = 1 - shell.left / shell.total;
+      const x = px(shell.fromX + (shell.x - shell.fromX) * t);
+      const y = py(shell.fromY + (shell.y - shell.fromY) * t) - Math.sin(t * Math.PI) * 38;
+      if (Number.isFinite(x + y)) this.box(g, x - 5, y - 5, 10, 10, new Color(233, 126, 94));
+    }
+    for (const stain of battle.coffeeStains) {
+      g.ellipse(px(stain.x) - width / 2 + 71, height / 2 - py(stain.y) - 10, 64 + tower.level * 8, 11);
+      g.fillColor = new Color(136, 79, 50, 140);
+      g.fill();
+    }
+    for (const effect of battle.effects) {
+      if (effect.type === 'impact' || effect.type === 'down') continue;
+      if (effect.type === 'beam' || effect.type === 'paperclip-arc' || effect.type === 'paper') {
+        g.moveTo(270 - width / 2, height / 2 - 311);
+        g.lineTo(ex - width / 2, height / 2 - ey);
+        g.strokeColor = effect.type === 'beam' ? new Color(151, 215, 255, 200) : new Color(255, 223, 163, 180);
+        g.lineWidth = effect.type === 'beam' ? 5 + tower.level * 2 : 3;
+        g.stroke();
+      } else {
+        g.circle(ex - width / 2, height / 2 - ey, 13 + tower.level * 3);
+        g.strokeColor = new Color(232, 155, 91, 166);
+        g.lineWidth = 3;
+        g.stroke();
+      }
+    }
+    if (preview.hit) {
+      g.circle(ex - width / 2, height / 2 - ey, 8 + (1 - preview.hit / .22) * 13);
+      g.strokeColor = new Color(255, 225, 155, 220 * preview.hit / .22);
+      g.lineWidth = 2;
+      g.stroke();
+    }
+  }
+
+  private drawWalkPreview(sprite: Sprite, kind: EnemyKind, leftEdge: number, rightEdge: number, y: number, elapsed: number) {
+    const phase = elapsed % 4 / 4;
+    this.drawSprite(sprite, { art: enemyArt(kind) + enemyPoses[Math.floor(elapsed * 9) % 4],
+      x: leftEdge + (rightEdge - leftEdge) * phase, y, w: 118, h: 146,
+      alpha: Math.min(1, phase * 10, (1 - phase) * 10) });
+  }
+
+  private weaponUnlocked(weapon: Weapon) {
+    return weapon === weapons.stapler || stages.slice(0, this.clearedStages)
+      .some(level => level.reward && weapons[level.reward as keyof typeof weapons] === weapon);
+  }
+
+  private buildStageSelect() {
+    this.clearMenu();
+    this.ready = false;
+    this.root.active = false;
+    this.layoutScreen();
+    this.rebuildMenuLayout = () => this.buildStageSelect();
+    const menu = this.menu = this.child(this.content, '选择关卡');
+    const g = this.child(menu, '关卡卡片').addComponent(Graphics);
+    const consoleBase = new Color(16, 42, 47);
+    const consoleEdge = new Color(70, 113, 106);
+    this.box(g, 0, 0, width, height, new Color(15, 32, 35));
+    this.box(g, -this.sideSpace, 0, this.safeContentWidth, 44, consoleBase);
+    this.box(g, -this.sideSpace, 42, this.safeContentWidth, 1, consoleEdge);
+    this.box(g, -this.sideSpace, 582, this.safeContentWidth, 48, consoleBase);
+    this.box(g, -this.sideSpace, 582, this.safeContentWidth, 2, consoleEdge);
+    const back = { x: 18 - this.sideSpace, y: 6, w: 100, h: 32 };
+    this.box(g, back.x, back.y, back.w, back.h, new Color(35, 71, 75));
+    this.label(menu, 'stageBack', '返回', back.x + back.w / 2, 22, 19);
+    this.label(menu, 'stageTitle', '选择关卡', width / 2, 22, 24);
+    this.label(menu, 'stageProgress', `已通关  ${this.clearedStages} / ${stageCount}`, 1000 + this.sideSpace, 22, 21, gold);
+    this.menuControls = [{ ...back, action: () => { this.clearMenu(); this.buildMenu(); } }];
+    const cardWidth = (this.safeContentWidth - 80 - 4 * 15) / 5;
+    for (let stage = 1; stage <= stageCount; stage++) {
+      const cleared = stage <= this.clearedStages;
+      const unlocked = stage <= stages.length && stage === this.clearedStages + 1;
+      const card = { x: 40 - this.sideSpace + ((stage - 1) % 5) * (cardWidth + 15), y: 76 + Math.floor((stage - 1) / 5) * 250, w: cardWidth, h: 226 };
+      const { x, y, w, h } = card;
+      const accent = unlocked ? gold : cleared ? new Color(113, 217, 179) : new Color(151, 171, 168);
+      this.box(g, x, y, w, h, unlocked ? new Color(43, 67, 62) : new Color(30, 50, 53));
+      this.box(g, x, y, w, 3, unlocked || cleared ? accent : consoleEdge);
+      this.label(menu, 'stageNumber' + stage, String(stage).padStart(2, '0'), x + w / 2, y + 42, 38, accent);
+      if (stages[stage - 1]) this.drawStageRoute(g, { x: x + 12, y: y + 73, w: w - 24, h: 99 }, cleared || unlocked, stages[stage - 1]);
+      this.label(menu, 'stageState' + stage, cleared ? '已通关 · 重玩' : unlocked ? '开始挑战' : stage > stages.length ? '待开放' : '未解锁',
+        x + w / 2, y + 199, 20, accent);
+      if (cleared || unlocked) this.menuControls.push({ ...card, action: () => { this.loadout = []; this.buildLoadout(stage); } });
+    }
+    const demo = { x: 872 + this.sideSpace, y: 590, w: 208, h: 32 };
+    this.box(g, demo.x, demo.y, demo.w, demo.h, new Color(35, 71, 75));
+    this.label(menu, 'stageDemo', '演示关', demo.x + demo.w / 2, 606, 20);
+    this.menuControls.push({ ...demo, action: () => { this.loadout = []; this.buildLoadout(-1); } });
+    this.label(menu, 'stageHint', '通关后解锁下一关，已通关关卡可重玩', width / 2, 605, 20, new Color(207, 220, 213));
+  }
+
+  private buildLoadout(stage: number) {
+    this.clearMenu();
+    this.ready = false;
+    this.root.active = false;
+    this.layoutScreen();
+    this.rebuildMenuLayout = () => this.buildLoadout(stage);
+    const menu = this.menu = this.child(this.content, '选择武器');
+    const g = this.child(menu, '配装底板').addComponent(Graphics);
+    this.box(g, 0, 0, width, height, new Color(15, 32, 35));
+    this.box(g, -this.sideSpace, 0, this.safeContentWidth, 76, new Color(16, 42, 47));
+    this.box(g, -this.sideSpace, 75, this.safeContentWidth, 1, new Color(69, 108, 99));
+    const back = { x: 32 - this.sideSpace, y: 19, w: 108, h: 40 };
+    this.box(g, back.x, back.y, back.w, back.h, new Color(35, 71, 75));
+    this.label(menu, 'loadoutBack', '返回', back.x + back.w / 2, 39, 20);
+    this.label(menu, 'loadoutTitle', '选择本局武器', 560, 38, 32);
+    this.label(menu, 'loadoutChosen', '本局携带', 118 - this.sideSpace, 111, 20);
+    this.label(menu, 'loadoutBeltHint', inventory.length * loadoutPitch > this.loadoutBelt.w ? '左右滑动浏览，点击武器加入' : '点击武器加入',
+      222 - this.sideSpace, 290, 19);
+    for (let i = 0; i < loadoutLimit; i++) {
+      this.box(g, this.loadoutSlotX(i) - 69, 132, loadoutCardWidth + 2, 134,
+        new Color(25, 49, 49), new Color(45, 76, 72));
+    }
+
+    const { x, y, w, h } = this.loadoutBelt;
+    this.box(g, x, y, w, h, new Color(10, 24, 27));
+    this.box(g, x, y + 5, w, 4, new Color(62, 90, 79));
+    this.box(g, x, y + h - 12, w, 5, new Color(62, 90, 79));
+    for (let tick = x + 18; tick < x + w - 5; tick += 34) {
+      this.box(g, tick, y + h - 13, 12, 1, new Color(119, 137, 110));
+    }
+    const belt = this.child(menu, '传送带裁切区域');
+    this.at(belt, x + w / 2, y + h / 2);
+    belt.getComponent(UITransform)!.setContentSize(w, h);
+    belt.addComponent(Mask);
+    const cards = new Map<Weapon, Node>();
+    for (const [i, weapon] of inventory.entries()) {
+      const available = stage === -1 || this.weaponUnlocked(weapon);
+      const card = this.child(belt, '武器卡片');
+      const cardInk = card.addComponent(Graphics);
+      this.box(cardInk, (width - loadoutCardWidth) / 2, (height - loadoutCardHeight) / 2,
+        loadoutCardWidth, loadoutCardHeight, available ? new Color(29, 56, 56) : new Color(24, 42, 43));
+      const art = this.stamp(card, towerArt(weapon.levels[0].art, 'idle-open'),
+        width / 2, height / 2 - 22, 98, 76);
+      if (!available) art.color = new Color(0, 0, 0, 182);
+      if (available) this.label(card, 'loadoutWeapon' + i, weapon.name, width / 2, height / 2 + 26, 17);
+      this.label(card, 'loadoutStatus' + i, available ? String(weapon.levels[0].cost) : '未解锁',
+        width / 2, height / 2 + 50, 17, available ? gold : new Color(152, 170, 165));
+      cards.set(weapon, card);
+    }
+    const ink = this.child(menu, '配装操作底板').addComponent(Graphics);
+    this.loadoutUI = { stage, belt, cards, ink };
+    this.loadoutOffset = 0;
+    this.menuControls = [
+      { ...back, action: () => this.buildStageSelect() },
+      { x: 432, y: 550, w: 256, h: 52, action: () => { if (this.loadout.length) this.enterBattle(stage); } },
+    ];
+    this.layoutLoadout(false);
+  }
+
+  private layoutLoadout(animate: boolean) {
+    const ui = this.loadoutUI;
+    if (!ui || !this.menu) return;
+    const remaining = inventory.filter(weapon => !this.loadout.includes(weapon));
+    const { w } = this.loadoutBelt;
+    const trackWidth = remaining.length * loadoutPitch;
+    this.loadoutOffset = Math.max(0, Math.min(this.loadoutOffset, trackWidth - w));
+    const inset = Math.max(0, (w - trackWidth) / 2);
+    for (const [weapon, card] of ui.cards) {
+      const slot = this.loadout.indexOf(weapon);
+      const chosen = slot >= 0;
+      const parent = chosen ? this.menu : ui.belt;
+      const target = chosen
+        ? new Vec3(this.loadoutSlotX(slot) - width / 2, height / 2 - 199)
+        : new Vec3(-w / 2 + inset + (remaining.indexOf(weapon) + .5) * loadoutPitch - this.loadoutOffset, 0);
+      const scale = chosen ? .88 : 1;
+      Tween.stopAllByTarget(card);
+      const returning = animate && card.parent === this.menu && !chosen;
+      if (returning) {
+        const destination = target.clone().add(ui.belt.position);
+        tween(card).to(.22, { position: destination, scale: new Vec3(scale, scale, 1) }, { easing: 'quadOut' })
+          .call(() => card.setParent(ui.belt, true)).start();
+        continue;
+      }
+      if (card.parent !== parent) card.setParent(parent, true);
+      if (animate) {
+        tween(card).to(.22, { position: target, scale: new Vec3(scale, scale, 1) }, { easing: 'quadOut' }).start();
+      } else {
+        card.setPosition(target);
+        card.setScale(scale, scale, 1);
+      }
+    }
+    ui.ink.clear();
+    const hasSelection = this.loadout.length > 0;
+    this.box(ui.ink, 432, 550, 256, 52, hasSelection ? gold : new Color(58, 78, 73));
+    this.label(this.menu, 'loadoutConfirm', '开始游戏', 560, 576, 24, hasSelection ? ink : cream);
+    this.label(this.menu, 'loadoutCount', `已选 ${this.loadout.length} / ${loadoutLimit}`, 958 + this.sideSpace, 111, 21, gold);
+  }
+
+  private toggleLoadoutAt(point: Point) {
+    const ui = this.loadoutUI;
+    if (!ui || !this.menu) return;
+    const menuTransform = this.menu.getComponent(UITransform)!;
+    const { x, y, w, h } = this.loadoutBelt;
+    for (const [weapon, card] of ui.cards) {
+      const chosen = this.loadout.includes(weapon);
+      if (!chosen && !this.contains(point, x, y, w, h)) continue;
+      const pos = menuTransform.convertToNodeSpaceAR(card.worldPosition);
+      const cardW = loadoutCardWidth * card.scale.x;
+      const cardH = loadoutCardHeight * card.scale.y;
+      if (!this.contains(point, width / 2 + pos.x - cardW / 2, height / 2 - pos.y - cardH / 2, cardW, cardH)) continue;
+      if (chosen) this.loadout = this.loadout.filter(item => item !== weapon);
+      else if (this.loadout.length < loadoutLimit && (ui.stage === -1 || this.weaponUnlocked(weapon))) this.loadout.push(weapon);
+      else return;
+      this.layoutLoadout(true);
+      return;
+    }
+  }
+
+  private drawStageRoute(g: Graphics, bounds: Bounds, playable: boolean, level: typeof teachingOffice) {
+    const { x, y, w, h } = bounds;
+    this.box(g, x, y, w, h, new Color(18, 37, 40));
+    const scale = Math.min((w - 24) / cols, (h - 16) / rows);
+    const originX = x + (w - (cols - 1) * scale) / 2 - width / 2;
+    const originY = height / 2 - y - (h - (rows - 1) * scale) / 2;
+    g.lineWidth = 3;
+    g.lineJoin = Graphics.LineJoin.ROUND;
+    g.lineCap = Graphics.LineCap.ROUND;
+    g.strokeColor = playable ? new Color(203, 212, 178) : new Color(132, 158, 153);
+    for (const [[startX, startY], ...points] of level.paths) {
+      g.moveTo(originX + startX * scale, originY - startY * scale);
+      for (const [col, row] of points) g.lineTo(originX + col * scale, originY - row * scale);
+      g.stroke();
+    }
+    g.fillColor = new Color(119, 213, 185);
+    for (const [col, row] of level.entrances) {
+      g.circle(originX + col * scale, originY - row * scale, 3.5);
+      g.fill();
+    }
+    g.fillColor = playable ? gold : new Color(202, 184, 140);
+    g.rect(originX + level.goal[0] * scale - 3.5, originY - level.goal[1] * scale - 3.5, 7, 7);
+    g.fill();
+  }
+
+  private loadProgress() {
+    try {
+      const stored = Number(sys.localStorage.getItem(progressKey));
+      if (Number.isInteger(stored) && stored >= 0 && stored <= stages.length) this.clearedStages = stored;
+    } catch (error) {
+      console.warn('Unable to read stage progress', error);
+    }
+  }
+
+  private recordClear() {
+    if (this.selectedStage !== this.clearedStages + 1 || this.selectedStage > stages.length) return;
+    this.firstClear = true;
+    this.clearedStages = this.selectedStage;
+    try {
+      sys.localStorage.setItem(progressKey, String(this.clearedStages));
+    } catch (error) {
+      console.warn('Unable to save stage progress', error);
+    }
+  }
+
+  private resetBattle() {
+    this.battle = newBattle(this.selectedStage === -1 ? playableDemo : stages[this.selectedStage - 1] ?? demoOffice);
+    this.firstClear = false;
+    this.tutorial = this.selectedStage === 1 && !this.clearedStages ? 1 : 0;
+    this.enemyIntro = null;
+    this.selected = null;
+    this.paused = false;
+    this.elapsed = 0;
+    this.visualTime = 0;
+    this.clockOutStartedAt = 0;
+    this.buildTile = null;
+    this.buildOpenedAt = this.visualTime;
+    this.exitPrompt = false;
+  }
+
+  private enterBattle(stage = 0) {
+    this.clearMenu();
+    if (stage !== 0) {
+      this.selectedStage = stage;
+      this.resetBattle();
+      this.buildMap(this.glass);
+    }
+    this.root.active = true;
+    this.ready = true;
+    this.layoutScreen();
+    this.render();
+  }
+
   private loadFont(name: string): Promise<TTFFont | null> {
     return new Promise(resolve => {
       resources.load('office/fonts/' + name, TTFFont, (error, font) => {
@@ -223,6 +924,8 @@ export class OfficeBattle extends Component {
   }
 
   onDestroy() {
+    view.off('design-resolution-changed', this.refreshScreenLayout, this);
+    game.off(Game.EVENT_SHOW, this.refreshScreenLayout, this);
     input.off(Input.EventType.TOUCH_START, this.begin, this);
     input.off(Input.EventType.TOUCH_MOVE, this.move, this);
     input.off(Input.EventType.TOUCH_END, this.end, this);
@@ -234,14 +937,30 @@ export class OfficeBattle extends Component {
   }
 
   update(dt: number) {
+    if (this.codexPreview) this.renderCodexPreview(this.codexPreview, Math.min(dt, .05));
     if (!this.ready) return;
-    if (!this.paused) {
+    if (!this.paused && !this.enemyIntro) {
       const delta = Math.min(dt, .1);
       this.visualTime += delta;
       this.elapsed += delta;
       while (this.elapsed >= step) {
         tick(this.battle, step);
         this.elapsed -= step;
+        if (this.tutorial === 8) {
+          const { x, y } = teachingOffice.tutorial.obstacle;
+          if (this.battle.tiles.get(key(x, y)) === 'free') {
+            this.battle.gold += teachingOffice.tutorial.grant;
+            this.tutorial = 9;
+          }
+        }
+        if (this.selectedStage > 0) {
+          const newcomer = this.battle.enemies.find(enemy => !this.seen.has(enemy.type as EnemyKind));
+          if (newcomer) {
+            this.enemyIntro = newcomer.type as EnemyKind;
+            this.elapsed = 0;
+            break;
+          }
+        }
         if (this.enemyCase && this.enemyCaseStop) {
           const shifter = this.battle.enemies.find(enemy => enemy.type === 'blame-shifter');
           const launch = this.battle.blamePans.length > 0;
@@ -260,13 +979,9 @@ export class OfficeBattle extends Component {
         }
       }
     }
-    if (!this.shelfGesture) {
-      const edge = Math.max(0, Math.min(shelfScrollMax, this.shelfOffset));
-      const change = this.shelfOffset - edge;
-      this.shelfOffset = Math.abs(change) < .1 ? edge : edge + change * Math.exp(-18 * dt);
-    }
     if (this.battle.phase === 'clockout') {
       clockOut(this.battle);
+      this.recordClear();
       this.clockOutStartedAt = this.visualTime;
     }
     this.render();
@@ -312,42 +1027,53 @@ export class OfficeBattle extends Component {
   }
 
   private buildMap(frame: Node) {
-    const carpetSize = cell * 1.2;
-    for (let row = 0; row * carpetSize < boardHeight; row++) {
-      const y = row * carpetSize;
-      const h = Math.min(carpetSize, boardHeight - y);
-      for (let col = 0; col * carpetSize < boardWidth; col++) {
-        const x = col * carpetSize;
-        const w = Math.min(carpetSize, boardWidth - x);
-        const weave = (row + col) % 2 === 0 ? 'weave-light-vertical' : 'weave-dark-horizontal';
-        this.stamp(this.scenery, 'carpet/' + weave, left + x + w / 2, top + y + h / 2, w, h, true);
+    for (const child of [...this.scenery.children, ...frame.children]) {
+      child.removeFromParent();
+      child.destroy();
+    }
+    for (let row = 0; this.battle.level !== teachingOffice && row * carpetTile < boardHeight; row++) {
+      const y = row * carpetTile;
+      const h = Math.min(carpetTile, boardHeight - y);
+      for (let col = 0; col * carpetTile < standardBoardWidth; col++) {
+        const x = col * carpetTile;
+        const w = Math.min(carpetTile, standardBoardWidth - x);
+        this.stamp(this.scenery, this.carpetArt(row, col), this.boardLeft + x + w / 2, this.boardTop + y + h / 2, w, h, true);
       }
     }
     this.buildRoad();
-    this.stamp(this.scenery, 'lighting/window-sunlight', left + boardWidth / 2, top + boardHeight / 2,
-      boardWidth, boardHeight, true);
-    const xs = [0, left, left + boardWidth, width];
-    const ys = [44, top, top + boardHeight];
-    for (let r = 0; r < 2; r++) {
+    this.stamp(this.scenery, 'lighting/window-sunlight', this.boardLeft + standardBoardWidth / 2, this.boardTop + boardHeight / 2,
+      standardBoardWidth, boardHeight, true);
+    const xs = [0, this.boardLeft, this.boardLeft + standardBoardWidth, width];
+    const ys = [battleHudHeight, this.boardTop, this.boardBottom];
+    for (let r = 0; this.battle.level !== teachingOffice && r < 2; r++) {
       for (let c = 0; c < 3; c++) {
         if (r === 1 && c === 1) continue;
         this.stamp(frame, 'glass-' + r + '-' + c, (xs[c] + xs[c + 1]) / 2, (ys[r] + ys[r + 1]) / 2,
           xs[c + 1] - xs[c], ys[r + 1] - ys[r], true);
       }
     }
-    this.stamp(this.textLayer, 'hud/logo', 79, 22, 135, 38);
-    this.stamp(this.textLayer, 'hud/coin', 444, 22, 29, 29);
-    for (const { weapon, x } of inventory) {
-      this.stamp(this.shelfContent, towerArt(weapon.levels[0].art, 'idle-open'), x + 32, 599.5, 44, 40);
-      this.stamp(this.shelfContent, 'hud/coin', x + 82.5, 610, 13, 13);
+    if (!this.textLayer.getChildByName('hud/coin')) {
+      this.stamp(this.textLayer, 'hud/coin', 124, 22, 29, 29);
     }
+
   }
 
   private buildRoad() {
-    this.stamp(this.scenery, 'road/office-route-woven', left + boardWidth / 2, top + boardHeight / 2,
-      boardWidth, boardHeight, true);
+    if (this.battle.level.paths === demoOffice.paths) {
+      this.stamp(this.scenery, 'road/office-route-woven', this.boardLeft + standardBoardWidth / 2, this.boardTop + boardHeight / 2,
+        standardBoardWidth, boardHeight, true);
+    } else {
+      const route = this.child(this.scenery, '中央走道').addComponent(Graphics);
+      const roadTop = this.boardTop + teachingOffice.roadRow * cell;
+      this.box(route, this.boardLeft, roadTop, standardBoardWidth, cell, new Color(75, 68, 58));
+      this.box(route, this.boardLeft, roadTop + 3, standardBoardWidth, 1, new Color(206, 190, 157));
+      this.box(route, this.boardLeft, roadTop + cell - 4, standardBoardWidth, 1, new Color(206, 190, 157));
+      for (const [x, y] of teachingOffice.columns) {
+        this.drawOfficeColumn(route, this.centerX(x), this.centerY(y));
+      }
+    }
     const arrowPositions = new Set<string>();
-    for (const path of paths) {
+    for (const path of this.battle.level.paths) {
       for (let i = 1; i < path.length; i++) {
         const [x, y] = path[i - 1];
         const [ax, ay] = path[i];
@@ -359,7 +1085,7 @@ export class OfficeBattle extends Component {
           const id = arrowX + ',' + arrowY;
           if (arrowPositions.has(id)) continue;
           arrowPositions.add(id);
-          this.stamp(this.scenery, 'road/arrow-' + direction, centerX(arrowX), centerY(arrowY), 43, 43, true);
+          this.stamp(this.scenery, 'road/arrow-' + direction, this.centerX(arrowX), this.centerY(arrowY), 43, 43, true);
         }
       }
     }
@@ -412,9 +1138,42 @@ export class OfficeBattle extends Component {
       capsule(left + 2.5, bottom + 4.1, fillWidth - 2, 1, palette[3]);
   }
 
-  private button(text: string, x: number, y: number, w: number, h: number, action: () => void, enabled = true) {
-    this.box(this.controlsInk, x, y, w, h, enabled ? cream : new Color(146, 151, 131), ink);
-    this.label(this.textLayer, 'button-' + text.split(' ')[0], text, x + w / 2, y + h / 2, 17, ink);
+  private hudPlate(g: Graphics, x: number, y: number, w: number, h: number, cut: number, fill: Color, edge: Color) {
+    const l = x - width / 2, r = l + w;
+    const t = height / 2 - y, b = t - h;
+    g.moveTo(l + cut, t);
+    g.lineTo(r - cut, t);
+    g.lineTo(r, t - cut);
+    g.lineTo(r, b + cut);
+    g.lineTo(r - cut, b);
+    g.lineTo(l + cut, b);
+    g.lineTo(l, b + cut);
+    g.lineTo(l, t - cut);
+    g.close();
+    g.fillColor = fill;
+    g.fill();
+    g.strokeColor = edge;
+    g.lineWidth = 1;
+    g.stroke();
+  }
+
+  private button(text: string, x: number, y: number, w: number, h: number, action: () => void, enabled = true,
+    hudStyle?: 'primary' | 'neutral') {
+    const g = this.controlsInk;
+    let textColor = ink;
+    if (hudStyle) {
+      const primary = enabled && hudStyle === 'primary';
+      const fill = primary ? new Color(248, 224, 174)
+        : enabled ? new Color(184, 187, 155) : new Color(125, 139, 117);
+      this.hudPlate(g, x, y + 3, w, h - 4, 3, new Color(5, 23, 27), new Color(5, 23, 27));
+      this.hudPlate(g, x, y + 1, w, h - 4, 3, fill, primary ? new Color(179, 143, 91) : new Color(85, 110, 97));
+      this.box(g, x + 4, y + 3, w - 8, 1, new Color(255, 247, 218, primary ? 210 : 100));
+      this.box(g, x + 3, y + h - 5, w - 6, 2, new Color(55, 62, 48, 72));
+      textColor = new Color(16, 42, 45);
+    } else {
+      this.box(g, x, y, w, h, enabled ? cream : new Color(146, 151, 131), ink);
+    }
+    this.label(this.textLayer, 'button-' + text.split(' ')[0], text, x + w / 2, y + h / 2, 17, textColor);
     this.controls.push({ x, y, w, h, action: enabled ? action : undefined });
   }
 
@@ -577,10 +1336,10 @@ export class OfficeBattle extends Component {
   private drawPaperclipArc(g: Graphics, effect: any) {
     const age = effect.total - effect.left;
     const alpha = Math.max(0, 1 - Math.max(0, age - effect.hold) / (effect.total - effect.hold));
-    const x = centerX(effect.x) - width / 2;
-    const y = height / 2 - centerY(effect.y) + effect.fromLift * cell;
-    const toX = centerX(effect.toX) - width / 2;
-    const toY = height / 2 - centerY(effect.toY) + effect.toLift * cell;
+    const x = this.centerX(effect.x) - width / 2;
+    const y = height / 2 - this.centerY(effect.y) + effect.fromLift * cell;
+    const toX = this.centerX(effect.toX) - width / 2;
+    const toY = height / 2 - this.centerY(effect.toY) + effect.toLift * cell;
     const dx = toX - x, dy = toY - y, length = Math.hypot(dx, dy);
     const nx = -dy / (length || 1), ny = dx / (length || 1);
     const points = [{ x, y }];
@@ -794,7 +1553,7 @@ export class OfficeBattle extends Component {
     for (const stain of battle.coffeeStains) {
       const alpha = Math.min(1, (stain.expiresAt - battle.clock) / .25);
       const age = battle.clock - stain.createdAt;
-      const x = centerX(stain.x), y = centerY(stain.y);
+      const x = this.centerX(stain.x), y = this.centerY(stain.y);
       const angle = Math.atan2(stain.dy, stain.dx), radius = stain.radius * cell;
       if (age > 0) this.drawCoffeePuddle(ground, x, y, angle, radius, age, alpha, stain.shapePhase);
       if (age < .28) this.drawCoffeeSpray(overlay, x, y, angle, radius, age / .28, stain.level);
@@ -802,20 +1561,20 @@ export class OfficeBattle extends Component {
     for (const object of battle.obstacles) {
       const art = 'furniture/' + object.type;
       const visualHeight = this.frames.get(art)!.originalSize.height / 2;
-      const x = left + (object.x + object.w / 2) * cell;
-      const y = top + (object.y + object.h) * cell;
+      const x = this.boardLeft + (object.x + object.w / 2) * cell;
+      const y = this.boardTop + (object.y + object.h) * cell;
       entities.push({ art, x, y,
         w: object.w * cell, h: visualHeight, anchor: 1, object });
       this.healthBar(overlay, x, y - visualHeight - 8, object.hp, object.maxHp, obstacleHealth);
     }
-    for (const [x, y] of entrances)
-      entities.push({ art: 'props/entrance', x: centerX(x) - 4, y: centerY(y) + 15, w: 43, h: 75, anchor: 1 });
+    for (const [x, y] of this.battle.level.entrances)
+      entities.push({ art: 'props/entrance', x: this.centerX(x) - 4, y: this.centerY(y) + 15, w: 43, h: 75, anchor: 1 });
     const goalX = this.goalScreenX();
     const goalY = this.goalScreenY();
     entities.push({ art: 'props/goal', x: goalX, y: goalY, w: 105, h: 100, anchor: 1 });
     for (const tower of battle.towers) {
-      const x = centerX(tower.x + (tower.w - 1) / 2);
-      const y = centerY(tower.y + (tower.h - 1) / 2);
+      const x = this.centerX(tower.x + (tower.w - 1) / 2);
+      const y = this.centerY(tower.y + (tower.h - 1) / 2);
       const time = this.visualTime + tower.x * .09 + tower.y * .17;
       const idle = time % 1.3;
       const dip = idle >= .82 && idle < 1.04;
@@ -875,7 +1634,7 @@ export class OfficeBattle extends Component {
     };
     let speechCount = 0;
     for (const enemy of battle.enemies) {
-      const x = centerX(enemy.x), y = centerY(enemy.y) + 12;
+      const x = this.centerX(enemy.x), y = this.centerY(enemy.y) + 12;
       const slow = coffeeSlow(battle.coffeeStains, enemy, battle.clock);
       if (slow > 0) this.drawCoffeeSteps(overlay, x, y, enemy.distance, enemy.facing, slow);
       const walk = 'walk-0' + (1 + Math.floor(enemy.distance * 11) % 4);
@@ -948,24 +1707,24 @@ export class OfficeBattle extends Component {
           this.chineseFont,
         );
         bubble.show(enemy.speech.text, x - width / 2, height / 2 - (y - 58),
-          left - width / 2, left + boardWidth - width / 2, height / 2 - 47);
+          this.boardLeft - width / 2, this.boardLeft + standardBoardWidth - width / 2, height / 2 - 47);
         speechCount++;
       }
     }
     for (let i = speechCount; i < this.speechPool.length; i++) this.speechPool[i].node.active = false;
     for (const shot of battle.projectiles) {
       if (shot.message) {
-        this.drawMessageBubble(overlay, centerX(shot.x), centerY(shot.y) - 12,
+        this.drawMessageBubble(overlay, this.centerX(shot.x), this.centerY(shot.y) - 12,
           shot.size * (1 + .04 * Math.sin(this.visualTime * 18)), 1);
         for (let i = 1; i <= 3; i++) {
-          overlay.circle(centerX(shot.x) - width / 2 - shot.dx * i * 6,
-            height / 2 - centerY(shot.y) + 12 + shot.dy * i * 6, 3 - i * .5);
+          overlay.circle(this.centerX(shot.x) - width / 2 - shot.dx * i * 6,
+            height / 2 - this.centerY(shot.y) + 12 + shot.dy * i * 6, 3 - i * .5);
           overlay.fillColor = new Color(205, 255, 240, 120 - i * 25);
           overlay.fill();
         }
         continue;
       }
-      transients.push({ art: shot.art, x: centerX(shot.x), y: centerY(shot.y),
+      transients.push({ art: shot.art, x: this.centerX(shot.x), y: this.centerY(shot.y),
         w: shot.size, h: shot.size, angle: shot.angle });
     }
     for (const pan of battle.blamePans) {
@@ -973,15 +1732,15 @@ export class OfficeBattle extends Component {
       const remaining = Math.hypot(pan.target.x - pan.x, pan.target.y - pan.y);
       const progress = Math.max(0, Math.min(1, (distance - remaining) / Math.max(.01, distance - .3)));
       const lift = Math.sin(progress * Math.PI) * 22;
-      const px = centerX(pan.x), py = centerY(pan.y) - 23 - lift;
+      const px = this.centerX(pan.x), py = this.centerY(pan.y) - 23 - lift;
       transients.push({ art: blameShifter + 'pan', x: px, y: py,
         w: 43, h: 37, angle: (battle.clock - pan.bornAt) * 420 });
 
     }
     for (const shell of battle.stampShells) {
       const progress = 1 - shell.left / shell.total;
-      const x = centerX(shell.fromX + (shell.x - shell.fromX) * progress) - width / 2;
-      const y = height / 2 - centerY(shell.fromY + (shell.y - shell.fromY) * progress);
+      const x = this.centerX(shell.fromX + (shell.x - shell.fromX) * progress) - width / 2;
+      const y = height / 2 - this.centerY(shell.fromY + (shell.y - shell.fromY) * progress);
       const lift = Math.sin(progress * Math.PI) * (24 + shell.level * 5);
       overlay.circle(x, y + lift, 6 + shell.level);
       overlay.fillColor = new Color(185, 33, 42);
@@ -991,14 +1750,14 @@ export class OfficeBattle extends Component {
       overlay.fill();
     }
     for (const effect of battle.effects) {
-      const x = centerX(effect.x), y = centerY(effect.y);
+      const x = this.centerX(effect.x), y = this.centerY(effect.y);
       const alpha = effect.left / effect.total;
       if (effect.type === 'down') {
         entities.push({ art: enemyArt(effect.enemyType) + 'death-03', x, y: y + 12, w: 67, h: 62, anchor: 352 / 384,
           facing: effect.facing, alpha: Math.min(1, effect.left / .24) });
       } else if (effect.type === 'meeting-invite') {
-        meetingCard(centerX(effect.x + (effect.toX - effect.x) * (1 - alpha)),
-          centerY(effect.y + (effect.toY - effect.y) * (1 - alpha)) - 26, 255 * alpha);
+        meetingCard(this.centerX(effect.x + (effect.toX - effect.x) * (1 - alpha)),
+          this.centerY(effect.y + (effect.toY - effect.y) * (1 - alpha)) - 26, 255 * alpha);
       } else if (effect.type === 'blame-contact') {
         overlay.ellipse(x - width / 2, height / 2 - y + 24, 12 + 12 * (1 - alpha), 18 + 8 * (1 - alpha));
         overlay.strokeColor = new Color(255, 182, 87, 240 * alpha);
@@ -1042,28 +1801,24 @@ export class OfficeBattle extends Component {
         this.range(overlay, goalX, goalY - 32, .45 + .55 * (1 - alpha), new Color(243, 78, 57, 115 * alpha));
       }
     }
-    const drag = this.active() ? this.drag : null;
-    const dragWeapon = this.dragWeapon;
-    this.dragSprite.node.active = !!(drag && dragWeapon);
-    if (drag && dragWeapon) {
-      this.drawSprite(this.dragSprite, {
-        art: towerArt(dragWeapon.levels[0].art, 'idle-open'), x: drag.x, y: drag.y,
-        w: cell, h: cell,
-        alpha: .62,
-      });
-      const tile = this.tile(drag);
-      if (tile) {
-        if (canPlace(battle, tile.x, tile.y, dragWeapon)) {
-          this.range(ground, centerX(tile.x + (dragWeapon.w - 1) / 2),
-            centerY(tile.y + (dragWeapon.h - 1) / 2), dragWeapon.levels[0].range, green);
-          this.placementMarker(overlay, tile.x, tile.y, dragWeapon.w, dragWeapon.h);
-        } else this.dashedFootprint(overlay, tile.x, tile.y, dragWeapon.w, dragWeapon.h, red);
+    if (this.active() && this.selectedStage !== 0) {
+      ground.fillColor = new Color(30, 62, 56, 106);
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          if (battle.tiles.get(key(x, y)) !== 'free') continue;
+          const cx = this.centerX(x) - width / 2;
+          const cy = height / 2 - this.centerY(y);
+          ground.rect(cx - 4, cy - 1, 8, 2);
+          ground.rect(cx - 1, cy - 4, 2, 8);
+        }
       }
+      ground.fill();
+      if (this.buildTile) this.placementMarker(overlay, this.buildTile.x, this.buildTile.y, 1, 1);
     }
     if (this.selected && this.active()) {
       const { x, y, w, h } = this.selected;
       this.dashedFootprint(overlay, x, y, w, h, gold, new Color(255, 210, 108, 48));
-      this.range(ground, centerX(x + (w - 1) / 2), centerY(y + (h - 1) / 2),
+      this.range(ground, this.centerX(x + (w - 1) / 2), this.centerY(y + (h - 1) / 2),
         this.selected.weapon.levels[this.selected.level].range, green);
     }
     const priority = battle.priorityTarget;
@@ -1071,7 +1826,7 @@ export class OfficeBattle extends Component {
       if (priority.kind === 'obstacle')
         this.dashedFootprint(overlay, priority.x, priority.y, priority.w, priority.h, gold);
       const point = targetCenter(priority);
-      overlay.circle(centerX(point.x) - width / 2, height / 2 - centerY(point.y), 14);
+      overlay.circle(this.centerX(point.x) - width / 2, height / 2 - this.centerY(point.y), 14);
       overlay.strokeColor = gold;
       overlay.lineWidth = 2;
       overlay.stroke();
@@ -1090,8 +1845,8 @@ export class OfficeBattle extends Component {
   }
 
   private placementMarker(g: Graphics, x: number, y: number, w: number, h: number) {
-    const x0 = left + x * cell + 3 - width / 2;
-    const y0 = height / 2 - top - (y + h) * cell + 3;
+    const x0 = this.boardLeft + x * cell + 3 - width / 2;
+    const y0 = height / 2 - this.boardTop - (y + h) * cell + 3;
     const cx = x0 + (w * cell - 6) / 2;
     const cy = y0 + (h * cell - 6) / 2;
     g.roundRect(x0, y0, w * cell - 6, h * cell - 6, 6);
@@ -1116,8 +1871,8 @@ export class OfficeBattle extends Component {
   }
 
   private dashedFootprint(g: Graphics, x: number, y: number, w: number, h: number, color: Color, fill?: Color) {
-    const x0 = left + x * cell + 3 - width / 2;
-    const y0 = height / 2 - top - (y + h) * cell + 3;
+    const x0 = this.boardLeft + x * cell + 3 - width / 2;
+    const y0 = height / 2 - this.boardTop - (y + h) * cell + 3;
     const x1 = x0 + w * cell - 6;
     const y1 = y0 + h * cell - 6;
     const cx = (x0 + x1) / 2;
@@ -1152,7 +1907,7 @@ export class OfficeBattle extends Component {
   }
 
   private drawBeam(g: Graphics, beam: ReturnType<typeof beamArea>, age: number, charging: boolean, glow: number, level: number) {
-    const x = centerX(beam.x) - width / 2, y = height / 2 - centerY(beam.y);
+    const x = this.centerX(beam.x) - width / 2, y = height / 2 - this.centerY(beam.y);
     const length = beam.length * cell, spread = beam.width * cell;
     const fx = beam.dx, fy = -beam.dy, sx = -fy, sy = fx;
     const move = (along: number, across: number) => g.moveTo(x + fx * along + sx * across, y + fy * along + sy * across);
@@ -1246,7 +2001,7 @@ export class OfficeBattle extends Component {
     const enter = Math.min(1, age / .3);
     const scale = .58 + .42 * (1 - (1 - enter) ** 3);
     const opacity = Math.min(1, (1.85 - age) / .25);
-    const centerY = top + boardHeight / 2;
+    const centerY = this.boardTop + boardHeight / 2;
     const panelWidth = 356 * scale;
     const panelHeight = 53 * scale;
     const g = this.controlsInk;
@@ -1254,7 +2009,7 @@ export class OfficeBattle extends Component {
     g.fillColor = new Color(13, 37, 39, Math.round(233 * opacity));
     g.fill();
     const label = this.label(this.textLayer, 'alert',
-      '第 ' + (wave + 1) + ' 波 · ' + waves[wave].title, width / 2, centerY, 28,
+      '第 ' + (wave + 1) + ' 波 · ' + this.battle.level.waves[wave].title, width / 2, centerY, 28,
       new Color(255, 246, 216, Math.round(255 * opacity)));
     label.node.setScale(scale, scale, 1);
   }
@@ -1265,85 +2020,214 @@ export class OfficeBattle extends Component {
       sprites.coin.node.active = false;
     }
     const { phase, clock, lives, gold: balance, wave, nextWaveAt } = this.battle;
-    const time = phase === 'clockout' || phase === 'won' ? '18:00' : '17:' + (55 + Math.min(4, Math.floor(clock / 36)));
     const g = this.controlsInk;
-    const consoleBase = new Color(16, 42, 47);
     const edge = new Color(70, 113, 106);
-    this.box(g, 0, 0, width, 44, consoleBase);
-    this.box(g, 0, 42, width, 2, edge);
-    for (const x of [153, 256, 397, 538]) this.box(g, x, 10, 1, 24, edge);
-    this.label(this.textLayer, 'time', time, 205, 22, 23);
-    this.label(this.textLayer, 'wave', '第 ' + (wave + 1) + '/' + waves.length + ' 波', 327, 22, 20);
-    this.label(this.textLayer, 'wallet', String(balance), 490, 22, 26, gold);
-
-    this.label(this.textLayer, 'defense', '工位防线', 777, 22, 16);
+    const hudX = this.fullBleedBattle ? this.safeHudLeft + battleHudInset : -this.sideSpace;
+    const bodyLeft = this.boardLeft;
+    const bodyRight = this.boardLeft + standardBoardWidth;
+    const bodyBottom = this.boardBottom;
+    const frameColor = new Color(26, 55, 60);
+    if (!this.fullBleedBattle && this.sideSpace > 0) {
+      this.box(g, hudX, battleHudHeight, this.sideSpace, bodyBottom - battleHudHeight, frameColor);
+      this.box(g, width, battleHudHeight, this.sideSpace, bodyBottom - battleHudHeight, frameColor);
+      this.box(g, hudX, bodyBottom, this.safeContentWidth, 18, frameColor, edge);
+    }
+    if (!this.fullBleedBattle) {
+      this.box(g, bodyLeft - 2, this.boardTop, 2, boardHeight, edge);
+      this.box(g, bodyRight, this.boardTop, 2, boardHeight, edge);
+    }
+    const hudCenter = this.hudHeight / 2;
+    const actionHeight = this.hudHeight - 10;
+    const actionX = hudX + 437;
+    const actionY = hudCenter - actionHeight / 2;
+    const showNextWave = phase === 'running' && nextWaveAt !== null;
+    const exitX = phase === 'ready' ? actionX + 99 : showNextWave ? actionX + 172 : actionX + 70;
+    const panelWidth = this.selectedStage === 0 ? battleHudWidth : exitX - hudX + 75;
+    this.hudPlate(g, hudX, 2, panelWidth, this.hudHeight - 4, 5, new Color(8, 34, 42), new Color(61, 106, 109));
+    this.hudPlate(g, hudX + 4, 5, 423, this.hudHeight - 10, 4, new Color(10, 39, 47), new Color(35, 75, 80));
+    this.box(g, hudX + 8, 3, panelWidth - 16, 1, new Color(114, 151, 150, 95));
+    for (const divider of [101, 204, 281]) {
+      this.box(g, hudX + divider, hudCenter - 9, 1, 18, new Color(53, 99, 103));
+    }
+    const coin = this.textLayer.getChildByName('hud/coin');
+    if (coin) this.at(coin, hudX + 124, hudCenter);
+    this.label(this.textLayer, 'wave', '第 ' + (wave + 1) + '/' + this.battle.level.waves.length + ' 波', hudX + 53, hudCenter, 19);
+    this.label(this.textLayer, 'wallet', String(balance), hudX + 166, hudCenter, 25, new Color(255, 199, 79));
+    if (this.selectedStage !== 0) {
+      this.label(this.textLayer, 'battleStage', this.selectedStage < 0 ? '演示关' : '第 ' + this.selectedStage + ' 关',
+        hudX + 242, hudCenter, 17);
+    }
+    this.label(this.textLayer, 'defense', '工位防线', hudX + 319, hudCenter, 15);
     const loss = this.battle.effects.find(effect => effect.type === 'escape');
     for (let i = 0; i < rules.lives; i++) {
-      const color = i < lives ? new Color(113, 217, 179) : new Color(54, 82, 85);
-      this.box(g, 817 + i * 30, 15, 24, 14, i === lives && loss ? new Color(239, 108, 87) : color);
+      const filled = i < lives;
+      const color = filled ? new Color(77, 210, 176) : new Color(35, 65, 71);
+      const x = hudX + 356 + i * 13;
+      this.box(g, x, hudCenter - 6.5, 11, 13, i === lives && loss ? new Color(239, 108, 87) : color);
+      if (filled) this.box(g, x + 1, hudCenter - 5.5, 9, 1, new Color(157, 245, 216));
+      this.box(g, x, hudCenter + 5.5, 11, 1, new Color(12, 60, 65, 140));
     }
 
-    this.box(g, 0, top + boardHeight, width, height - top - boardHeight, consoleBase);
-    this.box(g, 0, top + boardHeight, width, 2, edge);
-    this.renderShelf(balance);
-    if (phase === 'ready') this.button('开始防守', 1007, 5, 102, 34, () => { startWave(this.battle); });
+    if (this.selectedStage !== 0 && (phase === 'ready' || phase === 'running')) {
+      this.button('退出', exitX, actionY, 69, actionHeight, () => {
+        this.pausedBeforeExit = this.paused;
+        this.paused = true;
+        this.buildTile = null;
+        this.exitPrompt = true;
+      }, true, 'primary');
+    }
+    if (phase === 'ready') this.button('开始防守', actionX, actionY, 91, actionHeight, () => {
+      startWave(this.battle);
+      if (this.tutorial === 6) {
+        this.tutorial = 7;
+        this.battle.nextSpawnAt = this.battle.nextBatchAt = Infinity;
+      }
+    }, this.tutorial === 0 || this.tutorial === 6, 'neutral');
     if (phase === 'running') {
-      this.button(this.paused ? '继续' : '暂停', 1021, 5, 88, 34, () => { this.paused = !this.paused; });
+      this.button(this.paused ? '继续' : '暂停', actionX, actionY, 62, actionHeight,
+        () => { this.paused = !this.paused; this.buildTile = null; }, true, 'neutral');
       if (nextWaveAt === null) {
-        this.waveBanner(wave, clock);
+        if (!this.tutorial) this.waveBanner(wave, clock);
       } else {
         const seconds = Math.max(1, Math.min(rules.waveBreak, Math.ceil(nextWaveAt - clock)));
-        this.button('下一波 ' + seconds + ' 秒', 564, 5, 127, 34, () => { startWave(this.battle); }, !this.paused);
+        this.button('下一波 ' + seconds + ' 秒', hudX + 505, actionY, 94, actionHeight,
+          () => { startWave(this.battle); }, !this.paused, 'neutral');
       }
     }
-    if (this.selected?.type === 'tower' && this.active()) {
+    if (this.selected?.type === 'tower' && this.active() && this.tutorial !== 5) {
       const selected = this.selected;
       const next = selected.type === 'tower' && selected.weapon.levels[selected.level + 1];
       const layout = weaponActionLayout({
-        x: left + selected.x * cell, y: top + selected.y * cell,
+        x: this.boardLeft + selected.x * cell, y: this.boardTop + selected.y * cell,
         w: selected.w * cell, h: selected.h * cell,
-      }, { left: left + 4, right: left + boardWidth - 4, top: 48, bottom: top + boardHeight - 4 },
+      }, { left: this.boardLeft + 4, right: this.boardLeft + standardBoardWidth - 4, top: this.fullBleedBattle ? this.boardTop + 4 : 48, bottom: this.boardBottom - 4 },
       { width: actionWidth, height: actionHeight, gap: actionGap });
-      this.objectAction('remove', removalRefund(selected), layout.remove.x, layout.remove.y, canRemove(this.battle, selected),
+      this.objectAction('remove', removalRefund(selected), layout.remove.x, layout.remove.y, canRemove(this.battle, selected) && !this.tutorial,
         () => { if (clear(this.battle, selected)) this.selected = null; });
       if (next) this.objectAction('upgrade', next.cost, layout.upgrade.x, layout.upgrade.y, balance >= next.cost,
-        () => upgrade(this.battle, selected));
+        () => {
+          if (upgrade(this.battle, selected) && this.tutorial === 4) this.tutorial = 5;
+        });
     }
+    this.renderBuildWheel();
+    if (this.tutorial && !this.exitPrompt) this.drawTutorial();
+    if (this.exitPrompt) this.drawExitPrompt();
+    this.introArt.node.active = !!this.enemyIntro;
+    if (this.enemyIntro) this.drawEnemyIntro(this.enemyIntro);
     if (phase === 'won' || phase === 'lost') this.drawResult(phase === 'won');
   }
 
-  private renderShelf(balance: number) {
-    const offsetX = width / 2 - shelf.x - shelf.w / 2 - this.shelfOffset;
-    const offsetY = shelf.y + shelf.h / 2 - height / 2;
-    this.shelfContent.setPosition(offsetX, offsetY, 0);
-    this.shelfInk.clear();
-    for (const { weapon, x } of inventory) {
-      const price = weapon.levels[0].cost;
-      const affordable = balance >= price;
-      const g = this.shelfInk;
-      const bottom = height / 2 - shelf.y - shelf.h;
-      g.roundRect(x - width / 2, bottom, shelf.cardWidth, shelf.h, 7);
-      g.fillColor = new Color(35, 71, 75);
+  private renderBuildWheel() {
+    this.buildControls.length = 0;
+    const tile = this.buildTile;
+    const open = !!tile && !!this.loadout.length && this.active() && !this.exitPrompt;
+    this.buildShade.node.active = this.buildWheel.active = open;
+    if (!tile || !open) return;
+    const tx = this.centerX(tile.x), ty = this.centerY(tile.y);
+    const slots = buildWheelSlots({ x: tx, y: ty }, { x: this.boardLeft, y: this.boardTop, w: standardBoardWidth, h: boardHeight });
+    const age = this.visualTime - this.buildOpenedAt;
+    this.drawSprite(this.buildShade, { art: 'hud/build-wheel-shade', x: tx, y: ty,
+      w: 370, h: 370, alpha: Math.min(1, age / .11) });
+    const g = this.controlsInk;
+    this.placementMarker(g, tile.x, tile.y, 1, 1);
+    for (const [i, weapon] of this.loadout.entries()) {
+      const life = Math.max(0, Math.min(1, (age - i * .065) / .23));
+      const icon = this.buildIcons[i];
+      icon.node.active = life > 0;
+      if (!life) continue;
+      const progress = 1 - (1 - life) ** 3;
+      const overshoot = Math.sin(Math.PI * Math.max(0, (life - .55) / .45)) * .036;
+      const travel = progress + overshoot;
+      const slot = slots[i];
+      const x = tx + (slot.x - tx) * travel;
+      const y = ty + (slot.y - ty) * travel;
+      const available = canPlace(this.battle, tile.x, tile.y, weapon);
+      const size = .18 + .82 * travel;
+      const radius = wheelItemRadius * size;
+      g.circle(x - width / 2, height / 2 - y - 2 * size, radius);
+      g.fillColor = new Color(7, 20, 20, 164);
       g.fill();
-      g.roundRect(x - width / 2 + .5, bottom + .5, shelf.cardWidth - 1, shelf.h - 1, 7);
-      g.strokeColor = new Color(61, 99, 99);
-      g.lineWidth = 1;
-      g.stroke();
-      g.roundRect(x - width / 2 + 5, bottom + 4, 55, shelf.h - 8, 5);
-      g.fillColor = new Color(24, 56, 62);
+      g.circle(x - width / 2, height / 2 - y, radius);
+      g.fillColor = available ? new Color(255, 229, 175) : new Color(64, 72, 68);
       g.fill();
+      this.drawSprite(icon, { art: towerArt(weapon.levels[0].art, 'idle-open'), x, y: y - 8 * size,
+        w: 47 * size, h: 43 * size, alpha: available ? 1 : .36 });
+      this.label(this.buildWheel, 'buildPrice' + i, String(weapon.levels[0].cost), x, y + 16 * size, 16 * size,
+        available ? new Color(53, 39, 25) : new Color(186, 193, 183));
+      this.buildControls.push({
+        x: x - radius, y: y - radius, w: 2 * radius, h: 2 * radius,
+        action: available && life === 1 ? () => {
+          if (!this.active() || !place(this.battle, tile.x, tile.y, weapon)) return;
+          this.buildTile = null;
+          if (this.tutorial === 2) this.tutorial = 3;
+          else if (this.tutorial === 9) {
+            this.tutorial = 0;
+            this.battle.waveStartedAt = this.battle.clock;
+            this.battle.nextSpawnAt = this.battle.nextBatchAt = this.battle.clock + rules.waveWarning;
+          }
+        } : undefined,
+      });
+    }
+    for (let i = this.loadout.length; i < this.buildIcons.length; i++) this.buildIcons[i].node.active = false;
+  }
 
-      const name = this.label(this.shelfContent, 'inventory-' + x, weapon.name, x + 76, 589, 15,
-        new Color(207, 220, 213));
-      const amount = this.label(this.shelfContent, 'price-' + x, String(price), x + 94, 610, 15,
-        affordable ? gold : new Color(136, 151, 148));
-      name.node.getComponent(UITransform)!.setAnchorPoint(0, .5);
-      amount.node.getComponent(UITransform)!.setAnchorPoint(0, .5);
+  private drawTutorial() {
+    const messages = ['', '先看金币，再点高亮的空地', '点击订书机建造，花费 40 金币',
+      '点击刚放下的订书机', '确认金币充足，点击升级', '拆除会返还一半投入，本座可返还 ' + (this.selected ? removalRefund(this.selected) : 0) + ' 金币',
+      '准备好了，点击开始防守',
+      '点高亮绿植，蓝色血条代表可攻击的障碍物', '订书机正在攻击绿植，打掉后可以建造',
+      '绿植已清除，补贴 5 金币，点原位置再建一座'];
+    const g = this.controlsInk;
+    const hintHeight = this.boardTop - this.hudHeight;
+    this.box(g, 315, this.hudHeight, 490, hintHeight, new Color(13, 41, 43, 247));
+    this.label(this.textLayer, 'tutorialHint', messages[this.tutorial], 560, this.hudHeight + hintHeight / 2, 15, gold);
+    if (this.tutorial === 1) this.placementMarker(this.worldInk, tutorialTile.x, tutorialTile.y, 1, 1);
+    if (this.tutorial >= 7) {
+      const { x, y } = teachingOffice.tutorial.obstacle;
+      if (this.tutorial === 9) this.placementMarker(this.worldInk, x, y, 1, 1);
+      else this.dashedFootprint(this.worldInk, x, y, 1, 1, gold);
+    }
+    if (this.tutorial === 5) {
+      this.controls.length = 0;
+      this.box(g, 329, 238, 462, 140, new Color(18, 48, 53), gold);
+      this.label(this.textLayer, 'tutorialRemove', messages[5], 560, 275, 20);
+      this.button('知道了', 488, 321, 144, 38, () => { this.tutorial = 6; this.selected = null; });
     }
   }
 
-  private goalScreenX() { return centerX(goal[0]) - 32; }
-  private goalScreenY() { return centerY(goal[1]) + 26; }
+  private drawEnemyIntro(kind: EnemyKind) {
+    const g = this.controlsInk;
+    this.controls.length = 0;
+    this.box(g, 0, 0, width, height, new Color(6, 22, 25, 190));
+    this.box(g, 190, 154, 740, 322, new Color(18, 48, 53), gold);
+    this.box(g, 217, 190, 217, 236, new Color(29, 64, 65));
+    this.drawWalkPreview(this.introArt, kind, 255, 399, 305, Date.now() / 1000);
+    for (const [i, line] of enemyGuide[kind].entries()) {
+      this.label(this.textLayer, 'introLine' + i, line, 671, 201 + i * 48, i ? 19 : 30);
+    }
+    this.button('继续游戏', 586, 405, 170, 42, () => {
+      this.seen.add(kind);
+      try { sys.localStorage.setItem(seenKey, Array.from(this.seen).join(',')); } catch (error) { console.warn(error); }
+      this.enemyIntro = null;
+    });
+  }
+
+  private drawExitPrompt() {
+    const g = this.controlsInk;
+    this.controls.length = 0;
+    this.box(g, 0, 44, width, height - 44, new Color(7, 21, 24, 170));
+    this.box(g, 355, 218, 410, 184, new Color(18, 48, 53), gold);
+    this.label(this.textLayer, 'exitTitle', '退出本局？', 560, 257, 28);
+    this.label(this.textLayer, 'exitHint', '本局进度将丢失', 560, 304, 20);
+    this.button('取消', 402, 340, 136, 42, () => {
+      this.exitPrompt = false;
+      this.paused = this.pausedBeforeExit;
+    });
+    this.button('确认退出', 582, 340, 136, 42, () => this.buildStageSelect());
+  }
+
+  private goalScreenX() { return this.centerX(this.battle.level.goal[0]) - 32; }
+  private goalScreenY() { return this.centerY(this.battle.level.goal[1]) + 26; }
 
   private drawResult(won: boolean) {
     const age = won ? this.visualTime - this.clockOutStartedAt : 1;
@@ -1351,7 +2235,7 @@ export class OfficeBattle extends Component {
     const enter = Math.min(1, age / .42);
     if (enter <= 0) return;
     const ease = 1 - (1 - enter) ** 3;
-    this.box(g, left, top, boardWidth, boardHeight, new Color(6, 25, 30, 214 * ease));
+    this.box(g, this.boardLeft, this.boardTop, standardBoardWidth, boardHeight, new Color(6, 25, 30, 214 * ease));
     const panelY = 224 + 22 * (1 - ease);
     this.box(g, 350, panelY, 420, 181, new Color(18, 48, 53, 246 * ease),
       new Color(249, 209, 119, 210 * ease));
@@ -1359,19 +2243,19 @@ export class OfficeBattle extends Component {
     this.label(this.textLayer, 'result', won ? '滴！准时下班' : '滴！下班失败', 560, panelY + 37, 33, text);
     this.label(this.textLayer, 'summary', '击倒 ' + this.battle.kills + ' · 漏过 ' + this.battle.escaped,
       560, panelY + 82, 21, text);
+    const reward = stages[this.selectedStage - 1]?.reward as keyof typeof weapons | undefined;
+    if (won && reward && this.firstClear) this.label(this.textLayer, 'reward', '解锁 ' + weapons[reward].name, 560, panelY + 163, 18, gold);
     if (enter < 1) return;
-    this.button('再玩一局', 497, panelY + 112, 126, 39, () => {
-      this.battle = newBattle();
-      this.selected = null;
-      this.paused = false;
-      this.elapsed = 0;
-      this.visualTime = 0;
-      this.clockOutStartedAt = 0;
-    });
+    if (this.selectedStage !== 0) {
+      this.button('再玩一局', 414, panelY + 112, 126, 39, () => this.buildLoadout(this.selectedStage));
+      this.button('返回选关', 580, panelY + 112, 126, 39, () => this.buildStageSelect());
+    } else {
+      this.button('再玩一局', 497, panelY + 112, 126, 39, () => this.resetBattle());
+    }
   }
 
   private active() {
-    return !this.paused && (this.battle.phase === 'ready' || this.battle.phase === 'running');
+    return !this.paused && !this.enemyIntro && (this.battle.phase === 'ready' || this.battle.phase === 'running');
   }
 
   private point(event: EventTouch | EventMouse): Point {
@@ -1384,7 +2268,7 @@ export class OfficeBattle extends Component {
   }
 
   private tile(p: Point) {
-    const x = Math.floor((p.x - left) / cell), y = Math.floor((p.y - top) / cell);
+    const x = Math.floor((p.x - this.boardLeft) / cell), y = Math.floor((p.y - this.boardTop) / cell);
     return x >= 0 && x < cols && y >= 0 && y < rows ? { x, y } : null;
   }
 
@@ -1400,10 +2284,17 @@ export class OfficeBattle extends Component {
     if (id === null) return;
     if (this.touchId !== null) return;
     this.touchId = id;
-    if (this.contains(point, shelf.x, shelf.y, shelf.w, shelf.h)) {
-      const item = inventory.find(({ x }) => this.contains(point, x - this.shelfOffset, shelf.y, shelf.cardWidth, shelf.h));
-      this.shelfGesture = { start: point, offset: this.shelfOffset, item, scrolling: false };
+    if (this.menu) {
+      this.pointerStart = point;
+      this.pointerMoved = false;
+      const { x, y, w, h } = this.loadoutBelt;
+      this.loadoutSwipeOffset = this.loadoutUI && this.contains(point, x, y, w, h) ? this.loadoutOffset : null;
+      this.pressedMenuControl = this.menuControls.find(c => this.contains(point, c.x, c.y, c.w, c.h));
+      return;
     }
+    this.pointerStart = point;
+    this.pointerMoved = false;
+
   }
 
   private move(event: EventTouch) {
@@ -1411,31 +2302,15 @@ export class OfficeBattle extends Component {
   }
 
   private movePointer(id: number | null, point: Point) {
-    if (id === null || id !== this.touchId) return;
-    if (this.drag) {
-      this.drag = point;
+    const start = this.pointerStart;
+    if (id === null || id !== this.touchId || !start) return;
+    if (Math.hypot(point.x - start.x, point.y - start.y) >= 8) this.pointerMoved = true;
+    if (this.pointerMoved && this.loadoutSwipeOffset !== null) {
+      this.loadoutOffset = this.loadoutSwipeOffset + start.x - point.x;
+      this.layoutLoadout(false);
       return;
     }
-    const gesture = this.shelfGesture;
-    if (!gesture) return;
-    const dx = point.x - gesture.start.x;
-    const dy = point.y - gesture.start.y;
-    if (gesture.scrolling || (Math.abs(dx) >= 9 && Math.abs(dx) > Math.abs(dy))) {
-      gesture.scrolling = true;
-      const desired = gesture.offset - dx;
-      const edge = Math.max(0, Math.min(shelfScrollMax, desired));
-      const overshoot = desired - edge;
-      this.shelfOffset = edge + overshoot / (3 + Math.abs(overshoot) / shelfOverscroll);
-      // With all cards visible, an edge pull can still turn into an upward deployment.
-      if (shelfScrollMax > 0 || dy > -12 || -dy < Math.abs(dx)) return;
-    }
-    const weapon = gesture.item?.weapon;
-    if (dy <= -9 && weapon && this.active() && this.battle.gold >= weapon.levels[0].cost) {
-      this.drag = point;
-      this.dragWeapon = weapon;
-      this.selected = null;
-      selectPriorityTarget(this.battle, null);
-    }
+
   }
 
   private end(event: EventTouch) {
@@ -1444,24 +2319,68 @@ export class OfficeBattle extends Component {
 
   private release(id: number | null, point: Point) {
     if (id === null || id !== this.touchId) return;
-    const dragged = this.dragWeapon;
-    const fromShelf = this.shelfGesture !== null;
-    this.shelfGesture = null;
-    this.drag = null;
-    this.dragWeapon = null;
-    this.touchId = null;
-    const tile = this.tile(point);
-    if (dragged) {
-      if (tile && this.active()) place(this.battle, tile.x, tile.y, dragged);
+    if (this.menu) {
+      const control = this.pressedMenuControl;
+      const start = this.pointerStart;
+      const moved = this.pointerMoved;
+      this.pressedMenuControl = undefined;
+      this.touchId = null;
+      this.pointerStart = null;
+      this.loadoutSwipeOffset = null;
+      if (!start || moved || Math.hypot(point.x - start.x, point.y - start.y) >= 8) return;
+      if (control && this.contains(point, control.x, control.y, control.w, control.h)) control.action?.();
+      else this.toggleLoadoutAt(point);
       return;
     }
-    if (fromShelf) return;
+    const start = this.pointerStart;
+    const moved = this.pointerMoved;
+    this.touchId = null;
+    this.pointerStart = null;
+    if (!start || moved || Math.hypot(point.x - start.x, point.y - start.y) >= 8) return;
+    const choice = this.buildControls.find(c => Math.hypot(point.x - c.x - c.w / 2, point.y - c.y - c.h / 2) <= c.w / 2);
+    if (choice) {
+      choice.action?.();
+      return;
+    }
+    const tile = this.tile(point);
     const control = this.controls.find(c => this.contains(point, c.x, c.y, c.w, c.h));
     if (control) {
       control.action?.();
       return;
     }
-    if (!this.active()) return;
+    if (!this.active() || this.tutorial === 5 || (this.fullBleedBattle && !tile)) return;
+    if (this.tutorial === 1 || this.tutorial === 2) {
+      if (tile?.x === tutorialTile.x && tile.y === tutorialTile.y) {
+        this.buildTile = tile;
+        this.buildOpenedAt = this.visualTime;
+        this.tutorial = 2;
+      }
+      return;
+    }
+    if (this.tutorial === 3 || this.tutorial === 4) {
+      if (tile?.x === tutorialTile.x && tile.y === tutorialTile.y) {
+        this.selected = this.battle.tiles.get(key(tile.x, tile.y));
+        this.tutorial = 4;
+      }
+      return;
+    }
+    if (this.tutorial >= 7) {
+      const { x, y } = teachingOffice.tutorial.obstacle;
+      if (this.tutorial === 8) return;
+      const target = this.battle.tiles.get(key(x, y));
+      const atTile = tile?.x === x && tile.y === y;
+      if (this.tutorial === 7 && target?.kind === 'obstacle') {
+        const hit = this.objectHits.find(entry => entry.object === target);
+        if (atTile || (hit && this.contains(point, hit.bounds.x, hit.bounds.y, hit.bounds.w, hit.bounds.h))) {
+          if (selectPriorityTarget(this.battle, target)) this.tutorial = 8;
+        }
+      } else if (this.tutorial === 9 && atTile && target === 'free') {
+        this.buildTile = { x, y };
+        this.buildOpenedAt = this.visualTime;
+      }
+      return;
+    }
+    this.buildTile = null;
     let item = tile && this.battle.tiles.get(key(tile.x, tile.y));
     for (let i = this.objectHits.length - 1; i >= 0; i--) {
       const { bounds, object } = this.objectHits[i];
@@ -1476,6 +2395,10 @@ export class OfficeBattle extends Component {
     }
     selectPriorityTarget(this.battle, null);
     this.selected = item?.type === 'tower' ? item : null;
+    if (tile && item === 'free' && this.loadout.length) {
+      this.buildTile = tile;
+      this.buildOpenedAt = this.visualTime;
+    }
   }
 
   private mouseDown(event: EventMouse) {
@@ -1493,16 +2416,16 @@ export class OfficeBattle extends Component {
   private cancel(event: EventTouch) {
     if (event.getID() !== this.touchId) return;
     this.touchId = null;
-    this.shelfGesture = null;
-    this.drag = null;
-    this.dragWeapon = null;
+    this.pressedMenuControl = undefined;
+    this.loadoutSwipeOffset = null;
+    this.pointerStart = null;
   }
 
   private hide() {
     this.touchId = null;
-    this.shelfGesture = null;
-    this.drag = null;
-    this.dragWeapon = null;
+    this.pressedMenuControl = undefined;
+    this.loadoutSwipeOffset = null;
+    this.pointerStart = null;
     if (this.battle.phase === 'running') this.paused = true;
   }
 }

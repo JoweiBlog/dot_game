@@ -18,6 +18,7 @@
 - `assets/scenes/`：实际运行的场景文件。
 - `assets/resources/office/`：现有通过资源路径动态加载的游戏素材，迁移时保持相对加载路径。只有需要动态加载的内容才继续放入 resources。
 - `art-source/office-kit/`：武器、敌人与场景的源素材及版本说明；`art-source/office-v3/`、`sprites/`、`ui/` 保留现有源图。
+- [rt-source/ui/opening/](../../art-source/ui/opening/README.md) 存放动态漫开场原稿和菜单预览。
 - `art-source/references/ui/`：构图与编号网格参考，不作为运行资产导入。
 - 新增预制体、静态贴图、音频或独立 UI 模块时再按需建立 `assets/prefabs/`、`assets/textures/`、`assets/audio/`，当前不建立空目录。
 - 移动已导入资源或组件必须同时移动 `.meta`，保持 UUID；目录重命名同样保留其 `.meta`。新增文件夹由 Creator 生成元数据后提交。

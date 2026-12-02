@@ -192,12 +192,15 @@ export const rules = {
   enemies: waves.reduce((sum, w) => sum + w.count, 0),
 };
 
-export function newBattle() {
-  const tiles = createLevelTiles();
+/** @typedef {{title: string, count: number, interval: number, hp: number, speed: number, reward: number, roster?: Record<number, string>, batchStarts?: Record<number, number>}} Wave */
+/** @typedef {{paths: number[][][], lengths: number[][], routeTotals: number[], entrances: number[][], goal: number[], waves: Wave[], gold: number, createTiles: typeof createLevelTiles}} OfficeLevel */
+/** @param {OfficeLevel} level */
+export function newBattle(level = demoOffice) {
+  const tiles = level.createTiles();
   return {
-    tiles,
+    level, tiles,
     obstacles: Array.from(new Set(tiles.values())).filter(tile => tile?.kind === 'obstacle'),
-    gold: rules.gold,
+    gold: level.gold,
     lives: rules.lives,
     enemies: [],
     towers: [],
@@ -301,7 +304,7 @@ export function clockOut(b) {
 export function startWave(b) {
   if (b.phase === 'ready') {
     b.phase = 'running';
-  } else if (b.phase === 'running' && b.nextWaveAt !== null && b.wave + 1 < waves.length) {
+  } else if (b.phase === 'running' && b.nextWaveAt !== null && b.wave + 1 < b.level.waves.length) {
     b.wave++;
   } else {
     return false;
@@ -315,13 +318,17 @@ export function startWave(b) {
   return true;
 }
 
-const routeTotals = lengths.map(segments => segments.reduce((sum, length) => sum + length, 0));
+export const demoOffice = {
+  paths, lengths, goal, waves, gold: rules.gold, createTiles: createLevelTiles,
+  entrances: paths.map(path => path[0]),
+  routeTotals: lengths.map(segments => segments.reduce((sum, length) => sum + length, 0)),
+};
 const chaserRules = { entry: 1, sprint: 1.1, rest: 2.5, speed: 3 };
 const questions = ['审批到哪一步了？', '工资今天能发吗？', '我那笔报销什么时候到账？'];
 const meetingRules = { windup: .45, cooldown: 8, duration: 1.5, speed: 3, limit: 3 };
 
-function routePoint(route, distance) {
-  const path = paths[route], segments = lengths[route];
+function routePoint(route, distance, level = demoOffice) {
+  const path = level.paths[route], segments = level.lengths[route];
   let remaining = distance;
   for (let i = 0; i < segments.length; i++) {
     const length = segments[i];
@@ -341,7 +348,7 @@ function advance(enemy, dt, slow, clock, boostUntil = enemy.meetingBoostUntil, b
   const normalSpeed = Math.min(speed, rules.maxEnemySpeed) * (1 - slow);
   const boostedSpeed = Math.min(speed * boostMultiplier, rules.maxEnemySpeed) * (1 - slow);
   const boostedDistance = boostedTime * boostedSpeed;
-  const remaining = routeTotals[enemy.route] - enemy.distance;
+  const remaining = (enemy.level ?? demoOffice).routeTotals[enemy.route] - enemy.distance;
   const travel = boostedDistance + (dt - boostedTime) * normalSpeed;
   enemy.escapeAt = remaining > 0 && travel >= remaining
     ? remaining <= boostedDistance
@@ -350,14 +357,14 @@ function advance(enemy, dt, slow, clock, boostUntil = enemy.meetingBoostUntil, b
     : null;
   enemy.boostTransition = boostedTime > 0 && boostedTime < dt && remaining > boostedDistance &&
     boostedSpeed !== normalSpeed
-    ? { time: clock + boostedTime, ...routePoint(enemy.route, enemy.distance + boostedDistance) }
+    ? { time: clock + boostedTime, ...routePoint(enemy.route, enemy.distance + boostedDistance, enemy.level) }
     : null;
   enemy.distance += travel;
-  const { x, y, dx } = routePoint(enemy.route, enemy.distance);
+  const { x, y, dx } = routePoint(enemy.route, enemy.distance, enemy.level);
   enemy.x = x;
   enemy.y = y;
   if (dx) enemy.facing = dx;
-  enemy.remaining = Math.max(0, routeTotals[enemy.route] - enemy.distance);
+  enemy.remaining = Math.max(0, (enemy.level ?? demoOffice).routeTotals[enemy.route] - enemy.distance);
 }
 
 function meetingCandidates(b, caller) {
@@ -381,7 +388,7 @@ function updateMeeting(b, caller, now) {
   }
   if (caller.meetingUntil == null) {
     caller.meetingUntil = now + meetingRules.windup;
-    const { dx, dy } = routePoint(caller.route, caller.distance);
+    const { dx, dy } = routePoint(caller.route, caller.distance, caller.level);
     caller.meetingDirection = { dx, dy };
     skillSpeech(caller, '后面的都来，耽误五分钟！', now);
     return;
@@ -417,10 +424,10 @@ function advanceChaser(b, enemy, dt, slow, start) {
   const stun = enemy.stunUntil ?? 0;
   enemy.chaserPhase ??= 'entry';
   enemy.escapeAt = null;
-  const mark = time => ({ time, ...routePoint(enemy.route, enemy.distance) });
+  const mark = time => ({ time, ...routePoint(enemy.route, enemy.distance, enemy.level) });
   const motion = [mark(start)];
   let now = start;
-  while (enemy.distance < routeTotals[enemy.route]) {
+  while (enemy.distance < (enemy.level ?? demoOffice).routeTotals[enemy.route]) {
     if (enemy.chaserPhase === 'sprint' && now + 1e-8 >= enemy.chaserUntil) {
       enemy.chaserPhase = 'rest';
       enemy.chaserUntil = now + chaserRules.rest;
@@ -455,7 +462,7 @@ function advanceChaser(b, enemy, dt, slow, start) {
     const { x, y } = motion[0];
     enemy.x = x;
     enemy.y = y;
-    enemy.remaining = Math.max(0, routeTotals[enemy.route] - enemy.distance);
+    enemy.remaining = Math.max(0, (enemy.level ?? demoOffice).routeTotals[enemy.route] - enemy.distance);
   }
 }
 
@@ -1110,17 +1117,17 @@ function spawnWaveEnemy(b, wave) {
   if (!b.wavePending) {
     if (b.clock + 1e-8 < b.nextBatchAt) return;
     const maxBatch = Math.min(3, wave.count - b.waveSpawned);
-    b.wavePending = 1 + Math.floor(Math.random() * maxBatch);
+    b.wavePending = wave.batchStarts?.[b.waveSpawned] ?? 1 + Math.floor(Math.random() * maxBatch);
     b.nextBatchAt = b.clock + wave.interval;
   }
 
-  const route = b.waveSpawned % paths.length;
-  const [x, y] = paths[route][0];
+  const route = b.waveSpawned % b.level.paths.length;
+  const [x, y] = b.level.paths[route][0];
   if (b.enemies.some(enemy => isAlive(enemy) && Math.hypot(enemy.x - x, enemy.y - y) < rules.entranceClearance)) return;
   const type = wave.roster?.[b.waveSpawned] ?? 'office-worker';
   const stats = enemyStats(type, wave);
   b.enemies.push({
-    type, route, x, y, facing: 1, hp: stats.hp, stats, spawnOrder: b.spawned,
+    level: b.level, type, route, x, y, facing: 1, hp: stats.hp, stats, spawnOrder: b.spawned,
     distance: 0, remaining: Infinity, hit: 0, hitFeedback: null, reactionReadyAt: 0,
     paperSlowUntil: [0, 0, 0],
     speech: createDialogue(type, b.spawned, b.clock),
@@ -1137,7 +1144,7 @@ export function tick(b, dt) {
   if (b.phase !== 'running') return;
   b.clock += dt;
   if (b.nextWaveAt !== null && b.clock + 1e-8 >= b.nextWaveAt) startWave(b);
-  const wave = waves[b.wave];
+  const wave = b.level.waves[b.wave];
   spawnWaveEnemy(b, wave);
   const frameStart = b.clock - dt;
   for (const e of b.enemies) {
@@ -1232,8 +1239,8 @@ export function tick(b, dt) {
     b.lives = Math.max(0, b.lives - 1);
     b.effects.push({
       type: 'escape',
-      x: goal[0],
-      y: goal[1],
+      x: b.level.goal[0],
+      y: b.level.goal[1],
       left: 0.5,
       total: 0.5,
     });
@@ -1264,7 +1271,7 @@ export function tick(b, dt) {
     b.coffeeStains.length = 0;
   }
   else if (b.nextWaveAt === null && b.waveSpawned === wave.count && !b.enemies.length) {
-    if (b.wave + 1 === waves.length) {
+    if (b.wave + 1 === b.level.waves.length) {
       b.phase = 'clockout';
       b.blamePans.length = 0;
       b.effects = b.effects.filter(effect => !effect.type.startsWith('blame-') && effect.type !== 'meeting-invite');

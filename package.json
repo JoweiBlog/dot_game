@@ -1,20 +1,26 @@
 {
-  "name": "dot-game",
-  "uuid": "00580cd8-069f-4e4d-b1b8-d80e58d4763b",
-  "type": "module",
-  "creator": {
-    "version": "3.8.8"
-  },
-  "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "resources:sync": "python3 -B tools/sync_resources.py",
-    "fonts:subset": "python3 -B tools/subset_fonts.py",
-    "art:message-storm": "python3 -B tools/generate_message_storm.py",
-    "typecheck": "tsc --noEmit --skipLibCheck",
-    "check:structure": "node tools/check_structure.mjs"
-  },
-  "version": "3.8.8",
-  "devDependencies": {
-    "typescript": "4.9.5"
-  }
+    "name": "dot-game",
+    "type": "module",
+    "version": "3.8.8",
+    "uuid": "00580cd8-069f-4e4d-b1b8-d80e58d4763b",
+    "creator": {
+        "version": "3.8.8"
+    },
+    "scripts": {
+        "test": "node --test tests/*.test.mjs",
+        "resources:sync": "python3 -B tools/sync_resources.py",
+        "fonts:subset": "python3 -B tools/subset_fonts.py",
+        "art:message-storm": "python3 -B tools/generate_message_storm.py",
+        "typecheck": "tsc --noEmit --skipLibCheck",
+        "check:structure": "node tools/check_structure.mjs",
+        "build:wechatgame": "node tools/build_wechatgame.mjs",
+        "check:wechatgame": "node tools/build_wechatgame.mjs --check-only"
+    },
+    "devDependencies": {
+        "typescript": "4.9.5"
+    },
+    "pink": {
+        "uuid": "26690814-d463-47da-bf2d-6292830164a7",
+        "version": "1.127.0"
+    }
 }

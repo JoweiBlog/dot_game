@@ -1,0 +1,30 @@
+{
+    "builder": {},
+    "engine": {
+        "configs": {
+            "custom-config-0f0166b1-313b-415b-982e-621d5e72e0e0": {
+                "name": "WeChat 2D",
+                "flags": {},
+                "includeModules": [
+                    "2d",
+                    "base",
+                    "custom-pipeline",
+                    "gfx-webgl",
+                    "graphics",
+                    "mask",
+                    "tween",
+                    "ui"
+                ],
+                "noDeprecatedFeatures": {
+                    "value": false,
+                    "version": ""
+                }
+            }
+        }
+    },
+    "scene": {
+        "tick": false
+    },
+    "version": "1.0.0",
+    "$schema": "../temp/cocos.config.schema.json"
+}

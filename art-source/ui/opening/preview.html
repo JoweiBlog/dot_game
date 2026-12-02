@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>滴！下班 · 开场预览</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #08090e; color: #fff5d9; font: 16px system-ui, sans-serif; }
+  main { position: relative; width: min(100vw, 177.78dvh); aspect-ratio: 16 / 9; overflow: hidden; background: #0e1019; container-type: inline-size; }
+  .layers, .panel { position: absolute; inset: 0; pointer-events: none; }
+  .panel { background: url(reference-backdrop.png) center / 100% 100% no-repeat; opacity: 0; }
+  .mono { filter: grayscale(1); }
+  .color { opacity: 0; mask-image: linear-gradient(120deg, transparent 32%, #0005 41%, #000 49%, #000 53%, #0007 60%, transparent 72%); }
+  .desk { mask-image: linear-gradient(145deg, transparent 57%, #0005 59%, #000 65%); }
+  .coworker { clip-path: polygon(0 0, 28.1% 0, 21.2% 46%, 0 54%); }
+  .blame { clip-path: polygon(28% 0, 87% 0, 74% 32%, 67% 40%, 57% 46%, 48% 48%, 16% 55.5%); mask-image: linear-gradient(145deg, #000 48%, #000b 50%, transparent 53%); }
+  .chaser { background: url(sunglasses-chaser.png) left 32% top 70% / 25% auto no-repeat; }
+  #clock, #menu { opacity: 0; }
+  .playing { background: #000; }
+  .playing .desk { animation: pop 640ms 1.3s both; --x: 11%; --y: 7%; --scale: .95; transform-origin: right bottom; }
+  .playing .coworker { animation: pop 220ms 2.62s both; --x: -24%; --y: 0%; --scale: 1; }
+  .playing .blame { animation: pop 230ms 2.85s both; --x: 0%; --y: -23%; --scale: 1; }
+  .playing .chaser { animation: pop 240ms 3.08s both; --x: -11%; --y: 14%; --scale: .89; transform-origin: 37% 68%; }
+  .playing #clock { animation: clock 1.3s both; }
+  .playing .color { animation: reveal 910ms 4.17s both; }
+  .bolt { position: absolute; inset: 0; pointer-events: none; opacity: 0; filter: drop-shadow(0 0 7px #ffdc8b) drop-shadow(0 0 14px #fb9d3d); }
+  .bolt::before { content: ''; position: absolute; inset: 0; background: #fff2cc;
+    clip-path: polygon(67% 0, 63% 13%, 64% 15%, 58% 28%, 59% 29%, 50.75% 50%, 52% 51%, 45% 67%, 46% 69%, 34.5% 100%, 43.8% 69%, 42.5% 68%, 49.4% 52%, 48% 51%, 56.8% 30%, 55.5% 29%, 62% 15%, 60.8% 14%); }
+  .playing .bolt { animation: strike 1040ms 4.02s both; }
+  .finished .panel, .finished .color, .finished #menu { opacity: 1; }
+  .finished .bolt { opacity: .5; }
+  .finished #menu { transition: opacity 200ms ease-out; }
+  @keyframes pop {
+    from { opacity: 0; transform: translate(var(--x), var(--y)) scale(var(--scale)); }
+    76% { opacity: 1; transform: translate(calc(var(--x) * -.045), calc(var(--y) * -.045)); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes clock { 0%, 100% { opacity: 0; } 15%, 80% { opacity: 1; } }
+  @keyframes reveal {
+    from { opacity: 0; clip-path: polygon(65% 0, 69% 0, 36.5% 100%, 32.5% 100%); }
+    to { opacity: 1; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); }
+  }
+  @keyframes strike { from { opacity: 1; clip-path: inset(0 0 100%); } 15% { opacity: 1; clip-path: inset(0); } to { opacity: .5; clip-path: inset(0); } }
+  #clock { position: absolute; inset: 0; display: grid; place-items: center; font: bold 8cqw ui-monospace, monospace; }
+  #menu { position: absolute; left: 5%; bottom: 3.5%; display: grid; gap: .55cqw; }
+  h1 { margin: 0 0 .35cqw; font-size: 5cqw; line-height: 1.05; letter-spacing: -.07em; text-shadow: .3cqw .3cqw #100e17; white-space: nowrap; }
+  button { border: 1px solid #d9b781; background: #151722; color: inherit; padding: .4em .8em; cursor: pointer; font: inherit; font-size: clamp(10px, 1.55cqw, 22px); }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #start { background: #ffbc61; color: #201609; font-weight: 800; text-align: left; }
+  #skip { position: absolute; top: 5%; right: 4%; }
+  #notice { position: absolute; right: 4%; bottom: 6%; max-width: 55%; background: #10121bea; padding: .7em 1em; font-size: clamp(10px, 1.4cqw, 20px); }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+</style>
+<main aria-label="滴！下班开场与菜单预览">
+  <div class="layers mono" aria-hidden="true">
+    <div class="panel desk"></div>
+    <div class="panel coworker"></div>
+    <div class="panel blame"></div>
+    <div class="panel chaser"></div>
+  </div>
+  <div class="bolt" aria-hidden="true"></div>
+  <div id="clock" aria-hidden="true"></div>
+  <button id="skip" type="button">跳过</button>
+  <nav id="menu" aria-label="游戏菜单" hidden>
+    <h1>滴！下班</h1>
+    <button id="start" type="button">开始游戏</button>
+    <div>
+      <button id="settings" type="button">设置</button>
+      <button id="replay" type="button">重播开场</button>
+    </div>
+  </nav>
+  <div id="notice" role="status" hidden></div>
+</main>
+<script>
+  const stage = document.querySelector('main');
+  const colorLayers = document.querySelector('.mono').cloneNode(true);
+  colorLayers.className = 'layers color';
+  document.querySelector('.bolt').before(colorLayers);
+  const clock = document.querySelector('#clock');
+  const menu = document.querySelector('#menu');
+  const skip = document.querySelector('#skip');
+  const start = document.querySelector('#start');
+  const notice = document.querySelector('#notice');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let tickTimer;
+  let endTimer;
+
+  function finishOpening() {
+    clearTimeout(tickTimer);
+    clearTimeout(endTimer);
+    const focusMenu = document.activeElement === skip;
+    stage.className = 'finished';
+    skip.hidden = true;
+    menu.hidden = false;
+    if (focusMenu) start.focus();
+  }
+
+  function playOpening() {
+    if (reduceMotion.matches) {
+      finishOpening();
+      return;
+    }
+    menu.hidden = true;
+    notice.hidden = true;
+    skip.hidden = false;
+    clock.textContent = '17:56:59';
+    stage.className = 'playing';
+    tickTimer = setTimeout(() => { clock.textContent = '17:56:58'; }, 650);
+    endTimer = setTimeout(finishOpening, 5480);
+  }
+
+  function showNotice(message) {
+    notice.textContent = message;
+    notice.hidden = false;
+  }
+
+  skip.addEventListener('click', finishOpening);
+  document.querySelector('#replay').addEventListener('click', () => {
+    if (reduceMotion.matches) {
+      showNotice('系统已开启减少动态效果。');
+      return;
+    }
+    playOpening();
+    skip.focus();
+  });
+  document.querySelector('#settings').addEventListener('click', () => showNotice('设置入口预留。'));
+  start.addEventListener('click', () => showNotice('第一关入口预留。'));
+  playOpening();
+</script>
+</html>
