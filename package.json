@@ -14,7 +14,8 @@
         "typecheck": "tsc --noEmit --skipLibCheck",
         "check:structure": "node tools/check_structure.mjs",
         "build:wechatgame": "node tools/build_wechatgame.mjs",
-        "check:wechatgame": "node tools/build_wechatgame.mjs --check-only"
+        "check:wechatgame": "node tools/build_wechatgame.mjs --check-only",
+        "cocos:mcp": "node tools/start_cocos_mcp.mjs"
     },
     "devDependencies": {
         "typescript": "4.9.5"

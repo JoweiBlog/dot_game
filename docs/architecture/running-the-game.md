@@ -10,6 +10,12 @@
 
 武器只能逐级升级。拆除立即腾出占地，返还累计建造与升级费用的一半，向下取整。按钮以 `+金币` 显示返还金额。详见[武器索敌与障碍物](../plans/targeting-and-obstacles.md#武器升级与拆除)。
 
+## COCOS CLI 与 MCP
+
+运行 `npm run cocos:mcp` 启动官方 COCOS CLI 0.2.0-beta.2 的本地 MCP，项目的 Codex 配置使用 `http://127.0.0.1:9527/mcp`。保持进程运行，并在新会话中加载项目配置。如果 SDK 或 Electron 42.3.0 安装在自定义位置，分别设置 `COCOS_CLI_ENTRY`（官方 `dist/cli.js`）和 `COCOS_CLI_ELECTRON`（独立 Electron 可执行文件）。
+
+MCP 启动时复制当前工程的素材和配置到 `temp/` 中的独立快照。修改和场景保存作用于快照。重启刷新工作区内容。当前正式构建仍用 Creator 3.8.8 和下文的包体检查。
+
 ## 构建
 
 - 在 Creator 构建面板选择 Web Mobile，并将 OfficeBattle 设为首场景。产物是可部署到静态服务器的 H5 页面。
