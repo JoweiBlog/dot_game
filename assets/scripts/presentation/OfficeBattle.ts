@@ -11,6 +11,7 @@ import { cols, rows } from '../config/office-demo.js';
 import { key } from '../config/level-shared.js';
 import { levelOne } from '../config/level-one.js';
 import { levelTwo } from '../config/level-two.js';
+import { levelThree } from '../config/level-three.js';
 import { DEV } from 'cc/env';
 import { buildWheelSlots, wheelItemRadius } from '../ui/build-wheel-layout.js';
 import { weaponActionButton, weaponActionLayout } from '../ui/weapon-action-layout.js';
@@ -30,7 +31,8 @@ const menuPanel = { x: 358, y: 183, w: 404, h: 264 };
 const stageCount = 10;
 const progressKey = 'dot-game.cleared-stages.v2';
 const seenKey = 'dot-game.seen-enemies.v1';
-const stages = [levelOne, levelTwo];
+const stages = [levelOne, levelTwo, levelThree];
+const stageNames = ['下班前的第一课', '散会后的走廊', '下班前再确认一下'];
 const playableDemo = { ...demoOffice, waves: demoOffice.waves.map((wave, i) => ({
   ...wave, count: [10, 14, 18][i], interval: wave.interval + 1,
 })) };
@@ -38,7 +40,7 @@ const enemyGuide = {
   'office-worker': ['普通员工', '抱着文件来找你，沿走道直奔工位。', '特性：稳定行进，无主动技能。', '弱点：在直路旁集中火力。'],
   'blame-shifter': ['甩锅侠', '扛着黑锅来找人接手。', '身边有同事时，他会把这一下甩给别人。', '锅在空中时继续打他，或先清掉同事。'],
   'meeting-caller': ['拉会王', '临下班还想拉同事开会。', '特性：发出邀请，让附近同事短时加速。', '弱点：邀请前有明显预备动作。'],
-  'progress-chaser': ['进度追问王', '举着待办板追问进度。', '特性：间歇冲刺，随后停步翻单。', '弱点：等他停步时集中火力。'],
+  'progress-chaser': ['进度追问王', '举着待办板追问进度。', '特性：间歇冲刺，随后停步翻单。', '弱点：等她停步时集中火力。'],
 } as const;
 type EnemyKind = keyof typeof enemyGuide;
 const weaponEffects = ['直线出针，命中首个目标', '蓄力后发出贯穿光束', '溅出的咖啡使敌人减速',
@@ -62,6 +64,7 @@ const levelOneWeaponBounds: Partial<Record<string, Rect>> = {
 const levelOneWorkerBounds = new Rect(53, 0, 86, 165);
 const levelOneShifterBounds = new Rect(24, 0, 143, 165);
 const levelOneWorkerWidth = .85;
+const progressChaserCanvasSize = 1.64;
 const levelOneShifterWidth = 1.6;
 const standardCell = 51;
 const standardBoardTop = 90;
@@ -86,7 +89,8 @@ const officeProps = ['desk-single', 'desk-double', 'plant-single', 'planter-shor
   'planter-long', 'meeting-long', 'meeting-round', 'cabinet-short', 'cabinet-long'];
 const actor = 'enemies/office-worker/';
 const blameShifter = 'enemies/blame-shifter/';
-const enemyArt = (type: string) => type === 'blame-shifter' ? blameShifter : actor;
+const progressChaser = 'enemies/progress-chaser/';
+const enemyArt = (type: string) => type === 'blame-shifter' ? blameShifter : type === 'progress-chaser' ? progressChaser : actor;
 const enemyPoses = ['walk-01', 'walk-02', 'walk-03', 'walk-04', 'death-03'];
 const staplerPoses = ['idle-open', 'idle-dip', 'fire-windup', 'fire-release', 'fire-recover'];
 const projectorPoses = ['idle-open', 'idle-glow', 'charge', 'fire'];
@@ -112,12 +116,13 @@ const { width: actionWidth, height: actionHeight } = weaponActionButton;
 const assets = new Set([
   'carpet/weave-light-vertical', 'carpet/weave-dark-horizontal',
   towerBase,
-  'road/office-route-woven', 'road/level-one-woven', 'road/level-two-woven', 'lighting/window-sunlight',
+  'road/office-route-woven', 'road/level-one-woven', 'road/level-two-woven', 'road/level-three-woven', 'lighting/window-sunlight',
   ...['n', 'e', 's', 'w'].map(name => 'road/arrow-' + name),
   ...officeProps.map(name => 'furniture/' + name),
   'props/entrance', 'props/goal',
   ...enemyPoses.map(pose => actor + pose),
   ...enemyPoses.map(pose => blameShifter + pose),
+  ...[...enemyPoses, 'sprint-01', 'sprint-02', 'sprint-03', 'sprint-04', 'brake', 'review', 'review-turn', 'ready', 'hit-01'].map(pose => progressChaser + pose),
   ...['blame-warning', 'blame-point', 'blame-point-02', 'blame-fail', 'pan'].map(pose => blameShifter + pose),
   ...['coin', 'speech-body', 'speech-tail',
     'action-remove', 'action-upgrade', 'build-wheel-shade'].map(name => 'hud/' + name),
@@ -179,7 +184,7 @@ export class OfficeBattle extends Component {
   private ready = false;
   private root!: Node;
   private menu: Node | null = null;
-  private clearedStages = 0;
+  private clearedStages = new Set<number>();
   private selectedStage = 0;
   private firstClear = false;
   private seen = new Set<EnemyKind>();
@@ -411,7 +416,7 @@ export class OfficeBattle extends Component {
             this.frames.set(name, frame);
             let bounds = levelOneFurnitureBounds[name];
             if (name.includes('/topdown/')) bounds = levelOneWeaponBounds[name.split('/')[1]];
-            if (name.startsWith('enemies/') && /\/(walk-0[1-4]|hit-01|hit-light|blame-warning|blame-point|blame-point-02)$/.test(name)) {
+            if ((name.startsWith(actor) || name.startsWith(blameShifter)) && /\/(walk-0[1-4]|hit-01|hit-light|blame-warning|blame-point|blame-point-02)$/.test(name)) {
               bounds = name.startsWith(blameShifter) ? levelOneShifterBounds : levelOneWorkerBounds;
             }
             if (bounds) {
@@ -522,7 +527,7 @@ export class OfficeBattle extends Component {
       this.showResetMenu(true);
       return;
     }
-    this.clearedStages = 0;
+    this.clearedStages.clear();
     this.seen.clear();
     this.loadout = [];
     this.selectedStage = 0;
@@ -681,7 +686,7 @@ export class OfficeBattle extends Component {
       if (slow > 0 && remainingStun <= 0) this.drawCoffeeSteps(overlay, x, y, preview.strides[i] / 11, -1, slow);
       const walk = enemyPoses[Math.floor(preview.strides[i]) % 4];
       const pose = this.enemyReactionPose(enemy, walk);
-      const art = actor + (remainingStun > 0 ? 'hit-light' : pose) + '-trimmed';
+      const art = actor + pose + '-trimmed';
       if (remainingStun > 0) this.drawMessageStun(overlay, x, y - 65, remainingStun, battle.clock);
       this.drawSprite(sprite, { art, x, y, w: 36, h: 69, anchor: 352 / 384, facing: -1,
         angle: remainingStun > 0 ? Math.sin(battle.clock * 7) * 1.5 : 0 });
@@ -698,11 +703,7 @@ export class OfficeBattle extends Component {
   }
 
   private enemyReactionPose(enemy: Battle['enemies'][number], fallback: string) {
-    if (enemy.hit <= 0 || !enemy.hitFeedback) return fallback;
-    const { reactionFrames, reactionDuration } = enemy.hitFeedback;
-    const progress = 1 - enemy.hit / reactionDuration;
-    const frame = Math.min(reactionFrames.length - 1, Math.floor(progress * reactionFrames.length));
-    return reactionFrames[frame] ?? fallback;
+    return enemy.hit > 0 ? 'hit-01' : fallback;
   }
 
   private drawWalkPreview(sprite: Sprite, kind: EnemyKind, leftEdge: number, rightEdge: number, y: number, elapsed: number) {
@@ -713,12 +714,11 @@ export class OfficeBattle extends Component {
   }
 
   private weaponUnlocked(weapon: Weapon) {
-    return weapon === weapons.stapler || stages.slice(0, this.clearedStages)
-      .some(level => level.reward && weapons[level.reward as keyof typeof weapons] === weapon);
+    return weapon === weapons.stapler || stages.some((level, index) => this.clearedStages.has(index + 1) && level.reward && weapons[level.reward as keyof typeof weapons] === weapon);
   }
 
   private stageAllowsWeapon(stage: number, weapon: Weapon) {
-    return stage === -1 || (stage === 2
+    return stage === -1 || (stage >= 2
       ? weapon === weapons.stapler || weapon === weapons.projector : this.weaponUnlocked(weapon));
   }
 
@@ -741,20 +741,23 @@ export class OfficeBattle extends Component {
     this.box(g, back.x, back.y, back.w, back.h, new Color(35, 71, 75));
     this.label(menu, 'stageBack', '返回', back.x + back.w / 2, 22, 19);
     this.label(menu, 'stageTitle', '选择关卡', width / 2, 22, 24);
-    this.label(menu, 'stageProgress', `已通关  ${this.clearedStages} / ${stageCount}`, 1000 + this.sideSpace, 22, 21, gold);
+    this.label(menu, 'stageProgress', `已通关  ${this.clearedStages.size} / ${stageCount}`, 1000 + this.sideSpace, 22, 21, gold);
     this.menuControls = [{ ...back, action: () => { this.clearMenu(); this.buildMenu(); } }];
     const cardWidth = (this.safeContentWidth - 80 - 4 * 15) / 5;
     for (let stage = 1; stage <= stageCount; stage++) {
-      const cleared = stage <= this.clearedStages;
-      const unlocked = stage <= stages.length && stage === this.clearedStages + 1;
+      const cleared = this.clearedStages.has(stage);
+      const unlocked = stage <= stages.length;
       const card = { x: 40 - this.sideSpace + ((stage - 1) % 5) * (cardWidth + 15), y: 76 + Math.floor((stage - 1) / 5) * 250, w: cardWidth, h: 226 };
       const { x, y, w, h } = card;
       const accent = unlocked ? gold : cleared ? new Color(113, 217, 179) : new Color(151, 171, 168);
       this.box(g, x, y, w, h, unlocked ? new Color(43, 67, 62) : new Color(30, 50, 53));
       this.box(g, x, y, w, 3, unlocked || cleared ? accent : consoleEdge);
       this.label(menu, 'stageNumber' + stage, String(stage).padStart(2, '0'), x + w / 2, y + 42, 38, accent);
-      if (stages[stage - 1]) this.drawStageRoute(g, { x: x + 12, y: y + 73, w: w - 24, h: 99 }, cleared || unlocked, stages[stage - 1]);
-      this.label(menu, 'stageState' + stage, cleared ? '已通关 · 重玩' : unlocked ? '开始挑战' : stage > stages.length ? '待开放' : '未解锁',
+      if (stages[stage - 1]) {
+        this.label(menu, 'stageName' + stage, stageNames[stage - 1], x + w / 2, y + 78, 17, accent);
+        this.drawStageRoute(g, { x: x + 12, y: y + 96, w: w - 24, h: 76 }, cleared || unlocked, stages[stage - 1]);
+      }
+      this.label(menu, 'stageState' + stage, cleared ? '已通关 · 重玩' : unlocked ? '开始挑战' : '待开放',
         x + w / 2, y + 199, 20, accent);
       if (cleared || unlocked) this.menuControls.push({ ...card, action: () => { this.loadout = []; this.buildLoadout(stage); } });
     }
@@ -911,19 +914,24 @@ export class OfficeBattle extends Component {
 
   private loadProgress() {
     try {
-      const stored = Number(sys.localStorage.getItem(progressKey));
-      if (Number.isInteger(stored) && stored >= 0 && stored <= stages.length) this.clearedStages = stored;
+      const stored = JSON.parse(sys.localStorage.getItem(progressKey) ?? '[]');
+      if (Array.isArray(stored)) {
+        this.clearedStages = new Set(stored.filter(stage => Number.isInteger(stage) && stage >= 1 && stage <= stages.length));
+      } else if (Number.isInteger(stored) && stored >= 0 && stored <= stages.length) {
+        // Earlier saves stored the number of consecutive stages cleared.
+        this.clearedStages = new Set(Array.from({ length: stored }, (_, index) => index + 1));
+      }
     } catch (error) {
       console.warn('Unable to read stage progress', error);
     }
   }
 
   private recordClear() {
-    if (this.selectedStage !== this.clearedStages + 1 || this.selectedStage > stages.length) return;
+    if (this.selectedStage < 1 || this.selectedStage > stages.length || this.clearedStages.has(this.selectedStage)) return;
     this.firstClear = true;
-    this.clearedStages = this.selectedStage;
+    this.clearedStages.add(this.selectedStage);
     try {
-      sys.localStorage.setItem(progressKey, String(this.clearedStages));
+      sys.localStorage.setItem(progressKey, JSON.stringify([...this.clearedStages]));
     } catch (error) {
       console.warn('Unable to save stage progress', error);
     }
@@ -1095,7 +1103,8 @@ export class OfficeBattle extends Component {
 
   private buildRoad() {
     const art = this.battle.level === levelOne ? 'road/level-one-woven'
-      : this.battle.level === levelTwo ? 'road/level-two-woven' : 'road/office-route-woven';
+      : this.battle.level === levelTwo ? 'road/level-two-woven'
+        : this.battle.level === levelThree ? 'road/level-three-woven' : 'road/office-route-woven';
     this.stamp(this.scenery, art, this.boardLeft + this.boardWidth / 2, this.boardTop + this.boardHeight / 2,
       this.boardWidth, this.boardHeight, true);
     const arrowPositions = new Set<string>();
@@ -1856,19 +1865,21 @@ export class OfficeBattle extends Component {
       }
       pose = this.enemyReactionPose(enemy, pose);
       if ((enemy.stunUntil ?? 0) > battle.clock) {
-        pose = 'hit-light';
         this.drawMessageStun(overlay, x, y - 61, enemy.stunUntil - battle.clock, this.visualTime);
       }
       const calling = enemy.meetingUntil != null;
       const direction = calling ? enemy.meetingDirection : null;
       const facing = direction?.dx ? -direction.dx : enemy.facing;
       const sprinting = enemy.chaserPhase === 'sprint' && (enemy.stunUntil ?? 0) <= battle.clock;
-      if (enemy.type === 'progress-chaser') {
-        const resting = enemy.chaserPhase === 'rest';
-        const ready = resting && enemy.chaserUntil - battle.clock <= .24 && (enemy.stunUntil ?? 0) <= battle.clock;
-        const raising = sprinting || ready;
-        const stepBob = resting ? 0 : Math.sin(enemy.distance * 17) * 1.5;
-        if (resting && !enemy.hit && (enemy.stunUntil ?? 0) <= battle.clock) pose = 'walk-01';
+      const chaser = enemy.type === 'progress-chaser';
+      if (chaser) {
+        const left = enemy.chaserUntil - battle.clock;
+        if (enemy.chaserPhase === 'sprint') pose = 'sprint-0' + (1 + Math.floor(enemy.distance * 6) % 4);
+        if (enemy.chaserPhase === 'rest') {
+          const review = left > 1.35 ? 'review' : 'review-turn';
+          pose = battle.clock - enemy.chaserRestStartedAt < .16 ? 'brake' : left > .24 ? review : 'ready';
+        }
+        pose = this.enemyReactionPose(enemy, pose);
         if (sprinting) {
           for (let line = 0; line < 3; line++) {
             const offset = (enemy.distance * 24 + line * 7) % 21;
@@ -1876,18 +1887,11 @@ export class OfficeBattle extends Component {
               new Color(230, 219, 190, 145 - offset * 4));
           }
         }
-        this.box(overlay, x - 9 - facing * 2, y - 34 + stepBob, 14, 13, new Color(43, 69, 78));
-        this.box(overlay, x - 7 - facing * 2, y - 33 + stepBob, 10, 3, new Color(84, 122, 127));
-        this.box(overlay, x - 3 + facing * 2, y - 50 + stepBob, 11, 3, new Color(83, 75, 68));
-        const signX = x + facing * (raising ? 15 : 10);
-        const flip = resting && !ready ? Math.sin(this.visualTime * 8) : 0;
-        const signY = y - (raising ? 47 : 28) + stepBob + flip;
-        const signWidth = raising ? 25 : 19;
-        this.box(overlay, signX - 1, signY + 8, 2, 8, new Color(102, 62, 48));
-        this.box(overlay, signX - signWidth / 2, signY, signWidth, 10,
-          new Color(241, 218, 172), new Color(102, 62, 48));
-        this.label(this.worldLabels, 'todo-' + enemy.spawnOrder, 'TODO', signX, signY + 5,
-          raising ? 8 : 6, new Color(91, 52, 38));
+      }
+      if (enemy.paperSlowUntil.some(until => until > battle.clock)) {
+        const drift = this.visualTime * 17 % 7;
+        for (const side of [-1, 1]) this.box(overlay, x + side * (11 + drift), y - 8 - drift, 4, 2,
+          new Color(245, 238, 207, 185 - drift * 15));
       }
       if (enemy.type === 'meeting-caller') {
         const reach = 20 + Math.sin(this.visualTime * 24) * 4;
@@ -1906,12 +1910,12 @@ export class OfficeBattle extends Component {
       const shifter = enemy.type === 'blame-shifter';
       const sourceArt = enemyArt(enemy.type) + pose;
       const art = firstLevel && this.frames.has(sourceArt + '-trimmed') ? sourceArt + '-trimmed' : sourceArt;
-      const enemyWidth = firstLevel ? this.cell * (shifter ? levelOneShifterWidth : levelOneWorkerWidth) : shifter ? 72 : 67;
+      const enemyWidth = chaser ? this.cell * progressChaserCanvasSize : firstLevel ? this.cell * (shifter ? levelOneShifterWidth : levelOneWorkerWidth) : shifter ? 72 : 67;
       const enemySize = this.frames.get(art)!.originalSize;
-      const enemyHeight = firstLevel ? enemyWidth * enemySize.height / enemySize.width : 62;
+      const enemyHeight = chaser ? enemyWidth : firstLevel ? enemyWidth * enemySize.height / enemySize.width : 62;
       const barY = y - (firstLevel ? enemyHeight * .88 + 5 : 55);
       entities.push({ art, x, y, w: enemyWidth, h: enemyHeight, anchor: 352 / 384, facing, object: enemy,
-        angle: sprinting ? -facing * 9 : (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
+        angle: (enemy.stunUntil ?? 0) > battle.clock ? Math.sin(this.visualTime * 7) * 1.5 : 0 });
       this.healthBar(overlay, x, barY, enemy.hp, enemy.stats.hp, enemyHealth);
       if (enemy.speech.text && enemy.speech.until > battle.clock) {
         const bubble = this.speechPool[speechCount] ??= new EnemySpeechBubble(
@@ -1944,8 +1948,9 @@ export class OfficeBattle extends Component {
         const shifter = effect.enemyType === 'blame-shifter';
         const liveWidth = shifter ? levelOneShifterWidth : levelOneWorkerWidth;
         const liveBounds = shifter ? levelOneShifterBounds : levelOneWorkerBounds;
-        const scale = this.cell * liveWidth / liveBounds.width;
-        entities.push({ art, x, y: y + 12, w: firstLevel ? size.width * scale : 67, h: firstLevel ? size.height * scale : 62, anchor: 352 / 384,
+        const scale = effect.enemyType === 'progress-chaser' ? this.cell * progressChaserCanvasSize / size.width : this.cell * liveWidth / liveBounds.width;
+        entities.push({ art, x, y: y + 12, w: firstLevel || effect.enemyType === 'progress-chaser' ? size.width * scale : 67,
+          h: firstLevel || effect.enemyType === 'progress-chaser' ? size.height * scale : 62, anchor: 352 / 384,
           facing: effect.facing, alpha: Math.min(1, effect.left / .24) });
       } else if (effect.type === 'meeting-invite') {
         meetingCard(this.centerX(effect.x + (effect.toX - effect.x) * (1 - alpha)),
@@ -2188,7 +2193,11 @@ export class OfficeBattle extends Component {
     this.label(this.textLayer, 'wallet', String(balance), hudX + 166, hudCenter, 25, new Color(255, 199, 79));
     if (this.selectedStage !== 0) {
       this.label(this.textLayer, 'battleStage', this.selectedStage < 0 ? '演示关' : '第 ' + this.selectedStage + ' 关',
-        hudX + 242, hudCenter, 17);
+        hudX + 242, this.selectedStage > 0 ? hudCenter - 7 : hudCenter, 17);
+      if (this.selectedStage > 0) {
+        this.label(this.textLayer, 'battleStageName', stageNames[this.selectedStage - 1],
+          hudX + 242, hudCenter + 8, 9);
+      }
     }
     this.label(this.textLayer, 'defense', '工位防线', hudX + 319, hudCenter, 15);
     const loss = this.battle.effects.find(effect => effect.type === 'escape');

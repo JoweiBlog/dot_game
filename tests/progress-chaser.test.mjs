@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { enemyStats, hitEnemy, newBattle, place, tick, upgrade, waves, weapons } from '../assets/scripts/battle/battle.js';
+import { enemyStats, hitEnemy, newBattle, place, progressChaserTiming, tick, upgrade, waves, weapons } from '../assets/scripts/battle/battle.js';
 import { createProgressChaserCase } from '../assets/scripts/debug/progress-chaser-case.js';
 import { createDialogue } from '../assets/scripts/battle/enemy-dialogue.js';
 
@@ -23,11 +23,11 @@ test('PQ-01: a long frame splits the entry, sprint, rest and next sprint', () =>
   const { battle, enemy } = setup();
   tick(battle, 3);
   assert.equal(enemy.chaserPhase, 'rest');
-  near(enemy.distance, 3.64);
+  near(enemy.distance, 4.52);
   near(enemy.chaserUntil, 4.85);
   tick(battle, 2);
   assert.equal(enemy.chaserPhase, 'sprint');
-  near(enemy.distance, 4);
+  near(enemy.distance, 4.88);
 });
 
 test('PQ-02: all three questions play before reshuffling, with no repeated phrase at the boundary', () => {
@@ -47,7 +47,7 @@ test('PQ-03: meeting and sprint boosts share the cap, and a meeting invite expir
   enemy.meetingBoostUntil = 2.5;
   tick(battle, 1.1);
   near(enemy.distance, 3.64);
-  tick(battle, 2.5);
+  tick(battle, progressChaserTiming(enemy.stats.speed).rest);
   assert.equal(enemy.chaserPhase, 'sprint');
   near(enemy.distance, 3.64);
 });
@@ -61,7 +61,7 @@ test('PQ-04: stun eats sprint time and a stunned rest waits before restarting', 
   tick(battle, .2);
   near(enemy.distance, 5.24);
   assert.equal(enemy.chaserPhase, 'sprint');
-  near(enemy.chaserUntil, 4);
+  near(enemy.chaserUntil, 2.9 + 3.52 / 2.4);
 });
 
 test('PQ-05: shredder slow crosses a rest boundary and applies after the speed cap', () => {
@@ -140,4 +140,13 @@ test('PQ-07: an in-flight pan catches the chaser after he switches from sprint t
   near(enemy.distance, 2.12);
   assert.equal(enemy.hp, 69);
   assert.equal(battle.blamePans.length, 0);
+});
+
+test('a full chaser cycle travels one grid cell farther than a normal coworker', () => {
+  for (const wave of waves) {
+    const { battle, enemy } = setup(1);
+    enemy.stats = enemyStats('progress-chaser', wave);
+    tick(battle, 3.6);
+    near(enemy.distance - 1, wave.speed * 3.6 + 1);
+  }
 });

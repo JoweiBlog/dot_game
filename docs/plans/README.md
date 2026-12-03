@@ -33,6 +33,7 @@
 | --- | --- |
 | level-one | [第一关：下班前的第一课](levels/level-one.md) |
 | level-two | [第二关：散会后的走廊](levels/level-two.md) |
+| level-three | [第三关：下班前再确认一下](levels/level-three.md) |
 | office-demo | [演示关：办公室准时下班](levels/office-demo.md) |
 
 ## 共用规则与专题

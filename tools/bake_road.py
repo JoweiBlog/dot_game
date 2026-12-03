@@ -9,10 +9,11 @@ from PIL import Image, ImageDraw, ImageOps
 
 
 def bake_road(repo: Path, texture: Path, output: Path, level=None):
+    modules = {"levelOne": "level-one", "levelTwo": "level-two", "levelThree": "level-three"}
     config = (
         "import { cols, rows, paths } from './assets/scripts/config/office-demo.js';"
         if level is None else
-        f"import {{ {level} }} from './assets/scripts/config/{'level-one' if level == 'levelOne' else 'level-two'}.js';"
+        f"import {{ {level} }} from './assets/scripts/config/{modules[level]}.js';"
         f"const {{ grid: {{ cols, rows }}, paths }} = {level};"
     )
     cols, rows, paths = json.loads(check_output(

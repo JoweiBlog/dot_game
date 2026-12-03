@@ -322,7 +322,16 @@ export const demoOffice = {
   entrances: paths.map(path => path[0]),
   routeTotals: lengths.map(segments => segments.reduce((sum, length) => sum + length, 0)),
 };
-const chaserRules = { entry: 1, sprint: 1.1, rest: 2.5, speed: 3 };
+const chaserRules = { entry: 1, cycle: 3.6, extraDistance: 1, speed: 3 };
+
+export function progressChaserTiming(speed) {
+  const normalSpeed = Math.max(0, speed - enemyTypes['progress-chaser'].speedBonus);
+  const sprintSpeed = Math.min(speed * chaserRules.speed, rules.maxEnemySpeed);
+  const sprint = sprintSpeed > 0
+    ? Math.min(chaserRules.cycle, (normalSpeed * chaserRules.cycle + chaserRules.extraDistance) / sprintSpeed)
+    : chaserRules.cycle;
+  return { sprint, rest: chaserRules.cycle - sprint };
+}
 const questions = ['审批到哪一步了？', '工资今天能发吗？', '我那笔报销什么时候到账？'];
 const meetingRules = { windup: .45, cooldown: 8, duration: 1.5, speed: 3, limit: 3 };
 
@@ -414,7 +423,7 @@ function startChaserSprint(b, enemy, now) {
   choices.splice(choices.indexOf(question), 1);
   enemy.lastQuestion = question;
   enemy.chaserPhase = 'sprint';
-  enemy.chaserUntil = now + chaserRules.sprint;
+  enemy.chaserUntil = now + progressChaserTiming(enemy.stats.speed).sprint;
   skillSpeech(enemy, question, now);
 }
 
@@ -429,7 +438,8 @@ function advanceChaser(b, enemy, dt, slow, start) {
   while (enemy.distance < (enemy.level ?? demoOffice).routeTotals[enemy.route]) {
     if (enemy.chaserPhase === 'sprint' && now + 1e-8 >= enemy.chaserUntil) {
       enemy.chaserPhase = 'rest';
-      enemy.chaserUntil = now + chaserRules.rest;
+      enemy.chaserRestStartedAt = now;
+      enemy.chaserUntil = now + progressChaserTiming(enemy.stats.speed).rest;
     }
     const resting = enemy.chaserPhase === 'rest';
     const entering = enemy.chaserPhase === 'entry';

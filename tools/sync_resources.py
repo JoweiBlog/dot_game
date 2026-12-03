@@ -3,6 +3,7 @@ from pathlib import Path
 from shutil import copyfile
 from PIL import Image, ImageDraw, ImageFilter
 from bake_road import bake_road
+from draw_progress_chaser import export_frames
 
 repo = Path(__file__).resolve().parent.parent
 art = repo / "assets/resources/office"
@@ -79,7 +80,8 @@ shade.save(hud / "build-wheel-shade.png")
 
 bake_road(repo, kit / "road/weave-charcoal.png", art / "road/office-route-woven.png")
 
-for level, filename in (("levelOne", "level-one-woven.png"), ("levelTwo", "level-two-woven.png")):
+for level, filename in (("levelOne", "level-one-woven.png"), ("levelTwo", "level-two-woven.png"),
+                        ("levelThree", "level-three-woven.png")):
     bake_road(repo, kit / "road/weave-charcoal.png", art / "road" / filename, level)
 
 # Keep the clean window header and glass sides outside the playable map.
@@ -117,3 +119,5 @@ for path in sorted(art.rglob("*.png")):
         pixels = image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
     pixels.thumbnail(max_size, Image.Resampling.LANCZOS)
     pixels.quantize(colors=192).save(path, optimize=True)
+
+export_frames()
