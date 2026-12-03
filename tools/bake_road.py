@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 
 def bake_road(repo: Path, texture: Path, output: Path, level=None):
-    modules = {"levelOne": "level-one", "levelTwo": "level-two", "levelThree": "level-three"}
+    modules = {"levelOne": "level-one", "levelTwo": "level-two", "levelThree": "level-three", "levelFour": "level-four"}
     config = (
         "import { cols, rows, paths } from './assets/scripts/config/office-demo.js';"
         if level is None else

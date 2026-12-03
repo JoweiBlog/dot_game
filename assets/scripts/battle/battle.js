@@ -118,14 +118,14 @@ export const weapons = {
     },
   },
   coffeeMachine: {
-    name: '咖啡机',
+    name: '浓缩喷射机',
     w: 1,
     h: 1,
     coffee: { angle: 145, windup: 0.3, cycle: 1, duration: 2, interval: 0.5 },
     levels: [
-      { cost: 50, damage: 2, range: 2.8, radius: 2.8, slow: 0.30, art: 'weapons/coffee-machine/v1' },
-      { cost: 55, damage: 3, range: 3.3, radius: 3.3, slow: 0.45, art: 'weapons/coffee-machine/v2' },
-      { cost: 80, damage: 4, range: 3.8, radius: 3.8, slow: 0.60, art: 'weapons/coffee-machine/v3' },
+      { cost: 50, damage: 1, range: 2.8, radius: 2.8, slow: 0.30, art: 'weapons/coffee-machine/v1' },
+      { cost: 55, damage: 1, range: 3.3, radius: 3.3, slow: 0.45, art: 'weapons/coffee-machine/v2' },
+      { cost: 80, damage: 1, range: 3.8, radius: 3.8, slow: 0.60, art: 'weapons/coffee-machine/v3' },
     ],
     hitFeedback: {
       reactionFrames: ['hit-01'],

@@ -27,13 +27,13 @@ test('overlapping mature coffee stains slow an enemy and deal one low damage tic
   tick(battle, .01);
   assert.equal(coffeeSlow(battle.coffeeStains, enemy, battle.clock), .6);
   assert.ok(Math.abs(enemy.distance - distance - enemy.stats.speed * .4 * .01) < 1e-8);
-  assert.equal(enemy.hp, hp - 4);
+  assert.equal(enemy.hp, hp - 1);
   assert.equal(enemy.hit, 0);
   assert.equal(enemy.reactionReadyAt, 0);
   tick(battle, .25);
-  assert.equal(enemy.hp, hp - 4);
+  assert.equal(enemy.hp, hp - 1);
   tick(battle, .25);
-  assert.equal(enemy.hp, hp - 8);
+  assert.equal(enemy.hp, hp - 2);
 });
 
 test('a fresh stronger stain slows immediately, while coffee and another weapon deal damage separately', () => {
@@ -47,9 +47,27 @@ test('a fresh stronger stain slows immediately, while coffee and another weapon 
 
   tick(battle, .01);
   assert.equal(coffeeSlow(battle.coffeeStains, enemy, battle.clock), .6);
-  assert.equal(enemy.hp, hp - 18 - 2);
+  assert.equal(enemy.hp, hp - 18 - 1);
   tick(battle, .49);
-  assert.equal(enemy.hp, hp - 18 - 2);
+  assert.equal(enemy.hp, hp - 18 - 1);
   tick(battle, .01);
-  assert.equal(enemy.hp, hp - 18 - 2 - 4);
+  assert.equal(enemy.hp, hp - 18 - 1 - 1);
+});
+
+test('coffee tiers share sensing and stain reach, with fixed damage and a 145-degree fan', () => {
+  const { coffeeMachine } = weapons;
+  const halfAngle = coffeeMachine.coffee.angle * Math.PI / 360;
+  assert.equal(coffeeMachine.coffee.angle, 145);
+  for (const [index, tier] of coffeeMachine.levels.entries()) {
+    assert.equal(tier.damage, 1);
+    assert.equal(tier.range, [2.8, 3.3, 3.8][index]);
+    assert.equal(tier.radius, tier.range);
+    assert.equal(tier.slow, [.30, .45, .60][index]);
+    const stain = { x: 0, y: 0, dx: 1, dy: 0, halfAngleCos: Math.cos(halfAngle),
+      radius: tier.radius, slow: tier.slow, expiresAt: 2 };
+    const target = (angle, distance) => ({ x: Math.cos(angle) * distance, y: Math.sin(angle) * distance });
+    assert.equal(coffeeSlow([stain], target(halfAngle - .001, tier.range), 1), tier.slow);
+    assert.equal(coffeeSlow([stain], target(halfAngle + .001, tier.range), 1), 0);
+    assert.equal(coffeeSlow([stain], target(0, tier.range + .001), 1), 0);
+  }
 });

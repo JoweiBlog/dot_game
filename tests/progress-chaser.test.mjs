@@ -75,7 +75,7 @@ const weaponCases = [
   ['ST', 'stapler', [12, 18, 27]], ['PR', 'projector', [10, 13, 16]],
   ['MS', 'messageStorm', [3, 4, 5]], ['PC', 'paperclip', [16, 21, 27]],
   ['SC', 'stampCannon', [18, 23, 29]], ['SH', 'shredder', [15, 19, 23]],
-  ['CF', 'coffeeMachine', [2, 3, 4]],
+  ['CF', 'coffeeMachine', [1, 1, 1]],
 ];
 
 for (const [id, weaponKey, damage] of weaponCases) {
